@@ -1,30 +1,33 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
 import 'package:pdf_scanner_saas/main.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('App renders Home Dashboard and switches tabs without crashing', (WidgetTester tester) async {
+    await tester.pumpWidget(const PdfScannerSaaSApp());
+    expect(find.text('Scan & Manage PDFs'), findsOneWidget);
+    expect(find.text('Scan Doc'), findsOneWidget);
+    expect(find.text('Open PDF'), findsOneWidget);
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    await tester.tap(find.text('Tools'));
+    await tester.pumpAndSettle();
+    expect(find.text('View / Read'), findsOneWidget);
+    expect(find.text('Compress'), findsOneWidget);
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+    await tester.tap(find.text('Cloud AI'));
+    await tester.pumpAndSettle();
+    expect(find.text('Cloud AI & OCR'), findsOneWidget);
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    await tester.tap(find.text('Pro'));
+    await tester.pumpAndSettle();
+    expect(find.text('Pro SaaS Plan'), findsOneWidget);
+  });
+
+  testWidgets('Server URL dialog opens cleanly', (WidgetTester tester) async {
+    await tester.pumpWidget(const PdfScannerSaaSApp());
+    await tester.tap(find.byIcon(Icons.settings_ethernet));
+    await tester.pumpAndSettle();
+    expect(find.text('Backend Server URL'), findsOneWidget);
+    expect(find.text('Save & Test'), findsOneWidget);
   });
 }

@@ -69,8 +69,12 @@ class PdfScannerSaaSApp extends StatelessWidget {
       title: 'PDF & Scanner SaaS',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.indigo),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF4F46E5),
+          brightness: Brightness.light,
+        ),
         useMaterial3: true,
+        scaffoldBackgroundColor: const Color(0xFFF8FAFC),
       ),
       home: const HomeScreen(),
     );
@@ -88,7 +92,7 @@ class _HomeScreenState extends State<HomeScreen> {
   int _selectedIndex = 0;
 
   static const List<Widget> _pages = [
-    ScanTab(),
+    DashboardTab(),
     PdfToolsTab(),
     CloudAiTab(),
     ProPlanTab(),
@@ -104,7 +108,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('PDF & Scanner SaaS'),
+        title: const Text('PDF & Scanner', style: TextStyle(fontWeight: FontWeight.w700)),
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
         actions: [
           IconButton(
             icon: const Icon(Icons.settings_ethernet),
@@ -115,15 +121,16 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       body: IndexedStack(index: _selectedIndex, children: _pages),
       bottomNavigationBar: NavigationBar(
+        backgroundColor: Colors.white,
         selectedIndex: _selectedIndex,
         onDestinationSelected: (index) {
           if (index != _selectedIndex) setState(() => _selectedIndex = index);
         },
         destinations: const [
-          NavigationDestination(icon: Icon(Icons.document_scanner), label: 'Scan'),
-          NavigationDestination(icon: Icon(Icons.picture_as_pdf), label: 'PDF Tools'),
-          NavigationDestination(icon: Icon(Icons.auto_awesome), label: 'Cloud AI'),
-          NavigationDestination(icon: Icon(Icons.workspace_premium), label: 'Pro'),
+          NavigationDestination(icon: Icon(Icons.dashboard_rounded), label: 'Home'),
+          NavigationDestination(icon: Icon(Icons.picture_as_pdf_rounded), label: 'Tools'),
+          NavigationDestination(icon: Icon(Icons.auto_awesome_rounded), label: 'Cloud AI'),
+          NavigationDestination(icon: Icon(Icons.workspace_premium_rounded), label: 'Pro'),
         ],
       ),
     );
@@ -192,14 +199,14 @@ class PdfViewerScreen extends StatelessWidget {
   }
 }
 
-class ScanTab extends StatefulWidget {
-  const ScanTab({super.key});
+class DashboardTab extends StatefulWidget {
+  const DashboardTab({super.key});
 
   @override
-  State<ScanTab> createState() => _ScanTabState();
+  State<DashboardTab> createState() => _DashboardTabState();
 }
 
-class _ScanTabState extends State<ScanTab> {
+class _DashboardTabState extends State<DashboardTab> {
   String? _lastScannedPdf;
 
   Future<void> _startScan() async {
@@ -213,49 +220,159 @@ class _ScanTabState extends State<ScanTab> {
         ),
       );
       final result = await scanner.scanDocument();
-      scanner.close();
+      await scanner.close();
       if (result.pdf != null && mounted) {
         setState(() => _lastScannedPdf = result.pdf!.uri);
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Scan error: $e')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Scanner error: $e')),
+      );
     }
+  }
+
+  Future<void> _openPdfViewer() async {
+    final res = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['pdf']);
+    if (res == null || res.files.single.path == null || !mounted) return;
+    final path = res.files.single.path!;
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => PdfViewerScreen(filePath: path, title: res.files.single.name)),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.document_scanner, size: 72, color: Colors.indigo),
-            const SizedBox(height: 16),
-            Text('CamScanner', style: Theme.of(context).textTheme.headlineSmall),
-            const SizedBox(height: 8),
-            const Text('Auto-crop, Magic Color, Batch Scan to PDF', textAlign: TextAlign.center),
-            const SizedBox(height: 24),
-            FilledButton.icon(
-              onPressed: _startScan,
-              icon: const Icon(Icons.camera_alt),
-              label: const Text('Scan Document'),
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              colors: [Color(0xFF4F46E5), Color(0xFF7C3AED)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
             ),
-            if (_lastScannedPdf != null) ...[
+            borderRadius: BorderRadius.circular(20),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Scan & Manage PDFs',
+                style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Auto-crop documents, compress, merge, and share in seconds.',
+                style: TextStyle(color: Colors.white70, fontSize: 13),
+              ),
               const SizedBox(height: 16),
-              OutlinedButton.icon(
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => PdfViewerScreen(filePath: _lastScannedPdf!, title: 'Scanned PDF'),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: const Color(0xFF4F46E5),
+                      ),
+                      onPressed: _startScan,
+                      icon: const Icon(Icons.camera_alt_rounded),
+                      label: const Text('Scan Doc'),
+                    ),
                   ),
-                ),
-                icon: const Icon(Icons.picture_as_pdf),
-                label: const Text('View Last Scan'),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: const BorderSide(color: Colors.white54),
+                      ),
+                      onPressed: _openPdfViewer,
+                      icon: const Icon(Icons.folder_open_rounded),
+                      label: const Text('Open PDF'),
+                    ),
+                  ),
+                ],
               ),
             ],
+          ),
+        ),
+        if (_lastScannedPdf != null) ...[
+          const SizedBox(height: 16),
+          Card(
+            color: Colors.white,
+            child: ListTile(
+              leading: const CircleAvatar(
+                backgroundColor: Color(0xFFEEF2FF),
+                child: Icon(Icons.picture_as_pdf, color: Color(0xFF4F46E5)),
+              ),
+              title: const Text('Last Scanned Document', style: TextStyle(fontWeight: FontWeight.w600)),
+              subtitle: const Text('Tap to view or share'),
+              trailing: IconButton(
+                icon: const Icon(Icons.share),
+                onPressed: () => sharePdf(_lastScannedPdf!),
+              ),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => PdfViewerScreen(filePath: _lastScannedPdf!, title: 'Scanned PDF'),
+                ),
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 20),
+        const Text('Quick Actions', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            _QuickActionChip(icon: Icons.menu_book_rounded, label: 'Read PDF', color: Colors.indigo, onTap: _openPdfViewer),
+            const SizedBox(width: 10),
+            _QuickActionChip(icon: Icons.document_scanner_rounded, label: 'CamScan', color: Colors.teal, onTap: _startScan),
           ],
+        ),
+      ],
+    );
+  }
+}
+
+class _QuickActionChip extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _QuickActionChip({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, color: color),
+              const SizedBox(width: 8),
+              Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+            ],
+          ),
         ),
       ),
     );
@@ -357,14 +474,14 @@ class _PdfToolsTabState extends State<PdfToolsTab> {
   @override
   Widget build(BuildContext context) {
     final tools = [
-      ('View / Read PDF', Icons.menu_book, _openPdfViewer),
-      ('Compress PDF', Icons.compress, () => _runTool(endpoint: 'compress', outputName: 'compressed.pdf')),
-      ('Merge PDFs', Icons.merge_type, () => _runTool(endpoint: 'merge', outputName: 'merged.pdf', allowMultiple: true, fileFieldName: 'files')),
-      ('Split (Page 1)', Icons.call_split, () => _runTool(endpoint: 'split', outputName: 'split.pdf', fields: {'pages': '1'})),
-      ('Rotate 90°', Icons.rotate_right, () => _runTool(endpoint: 'rotate', outputName: 'rotated.pdf', fields: {'angle': '90'})),
-      ('Watermark', Icons.branding_watermark, () => _runTool(endpoint: 'watermark', outputName: 'watermarked.pdf', fields: {'text': 'CONFIDENTIAL'})),
-      ('Page Numbers', Icons.format_list_numbered, () => _runTool(endpoint: 'page-numbers', outputName: 'numbered.pdf')),
-      ('PDF to JPGs', Icons.image, () => _runTool(endpoint: 'to-images', outputName: 'pdf_images.zip')),
+      ('View / Read', Icons.menu_book_rounded, Colors.indigo, _openPdfViewer),
+      ('Compress', Icons.compress_rounded, Colors.green, () => _runTool(endpoint: 'compress', outputName: 'compressed.pdf')),
+      ('Merge PDFs', Icons.merge_type_rounded, Colors.orange, () => _runTool(endpoint: 'merge', outputName: 'merged.pdf', allowMultiple: true, fileFieldName: 'files')),
+      ('Split (P1)', Icons.call_split_rounded, Colors.purple, () => _runTool(endpoint: 'split', outputName: 'split.pdf', fields: {'pages': '1'})),
+      ('Rotate 90°', Icons.rotate_right_rounded, Colors.teal, () => _runTool(endpoint: 'rotate', outputName: 'rotated.pdf', fields: {'angle': '90'})),
+      ('Watermark', Icons.branding_watermark_rounded, Colors.pink, () => _runTool(endpoint: 'watermark', outputName: 'watermarked.pdf', fields: {'text': 'CONFIDENTIAL'})),
+      ('Page Numbers', Icons.format_list_numbered_rounded, Colors.blue, () => _runTool(endpoint: 'page-numbers', outputName: 'numbered.pdf')),
+      ('PDF to JPGs', Icons.image_rounded, Colors.deepOrange, () => _runTool(endpoint: 'to-images', outputName: 'pdf_images.zip')),
     ];
 
     return Stack(
@@ -379,15 +496,25 @@ class _PdfToolsTabState extends State<PdfToolsTab> {
           ),
           itemCount: tools.length,
           itemBuilder: (context, i) {
-            final (label, icon, onTap) = tools[i];
+            final (label, icon, color, onTap) = tools[i];
             return Card(
+              color: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: const BorderSide(color: Color(0xFFE2E8F0)),
+              ),
               child: InkWell(
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(16),
                 onTap: _busy ? null : onTap,
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(icon, size: 36, color: Colors.indigo),
+                    CircleAvatar(
+                      backgroundColor: color.withOpacity(0.12),
+                      radius: 24,
+                      child: Icon(icon, size: 26, color: color),
+                    ),
                     const SizedBox(height: 10),
                     Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
                   ],
@@ -417,7 +544,7 @@ class CloudAiTab extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.auto_awesome, size: 64, color: Colors.indigo),
+            Icon(Icons.auto_awesome, size: 64, color: Color(0xFF4F46E5)),
             SizedBox(height: 12),
             Text('Cloud AI & OCR', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
             SizedBox(height: 8),
