@@ -1,0 +1,373 @@
+import io
+import zipfile
+import fitz
+from fastapi import APIRouter, UploadFile, File, Form, Response, HTTPException
+
+router = APIRouter()
+
+
+@router.post("/info")
+async def pdf_info(file: UploadFile = File(...)):
+    """Read PDF metadata, page count, and extracted text preview."""
+    content = await file.read()
+    doc = fitz.open(stream=content, filetype="pdf")
+    pages_text = [page.get_text("text").strip() for page in doc]
+    info = {
+        "filename": file.filename,
+        "page_count": len(doc),
+        "metadata": doc.metadata,
+        "text_preview": pages_text,
+    }
+    doc.close()
+    return info
+
+
+@router.post("/compress")
+async def compress_pdf(file: UploadFile = File(...)):
+    """Compress an uploaded PDF using PyMuPDF garbage collection & deflate."""
+    content = await file.read()
+    doc = fitz.open(stream=content, filetype="pdf")
+    compressed_bytes = doc.tobytes(garbage=4, deflate=True, clean=True)
+    doc.close()
+
+    return Response(
+        content=compressed_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="compressed_{file.filename}"',
+            "X-Original-Bytes": str(len(content)),
+            "X-Compressed-Bytes": str(len(compressed_bytes)),
+        },
+    )
+
+
+@router.post("/merge")
+async def merge_pdfs(files: list[UploadFile] = File(...)):
+    """Merge multiple uploaded PDFs into a single PDF."""
+    merged = fitz.open()
+    for f in files:
+        content = await f.read()
+        src = fitz.open(stream=content, filetype="pdf")
+        merged.insert_pdf(src)
+        src.close()
+
+    output_bytes = merged.tobytes(deflate=True)
+    merged.close()
+
+    return Response(
+        content=output_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="merged.pdf"'},
+    )
+
+
+@router.post("/split")
+async def split_pdf(
+    file: UploadFile = File(...),
+    pages: str = Form("1"),
+):
+    """Extract specific 1-based pages (e.g. '1-2' or '1,3') into a new PDF."""
+    content = await file.read()
+    src = fitz.open(stream=content, filetype="pdf")
+    total = len(src)
+
+    selected: list[int] = []
+    for part in pages.split(","):
+        part = part.strip()
+        if "-" in part:
+            start_s, end_s = part.split("-", 1)
+            start, end = int(start_s) - 1, int(end_s) - 1
+            selected.extend(range(start, end + 1))
+        else:
+            selected.append(int(part) - 1)
+
+    if not selected or any(p < 0 or p >= total for p in selected):
+        src.close()
+        raise HTTPException(status_code=400, detail=f"Invalid page selection '{pages}' for {total}-page PDF.")
+
+    out = fitz.open()
+    for p in selected:
+        out.insert_pdf(src, from_page=p, to_page=p)
+
+    output_bytes = out.tobytes(deflate=True)
+    out.close()
+    src.close()
+
+    return Response(
+        content=output_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="split_{file.filename}"'},
+    )
+
+
+@router.post("/watermark")
+async def watermark_pdf(
+    file: UploadFile = File(...),
+    text: str = Form("CONFIDENTIAL"),
+):
+    """Add a text watermark to every page of the uploaded PDF."""
+    content = await file.read()
+    doc = fitz.open(stream=content, filetype="pdf")
+
+    for page in doc:
+        rect = page.rect
+        page.insert_text(
+            fitz.Point(rect.width / 4, rect.height / 2),
+            text,
+            fontsize=36,
+            color=(0.75, 0.75, 0.75),
+            rotate=0,
+        )
+
+    output_bytes = doc.tobytes(deflate=True)
+    doc.close()
+
+    return Response(
+        content=output_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="watermarked_{file.filename}"'},
+    )
+
+
+@router.post("/to-images")
+async def pdf_to_images(
+    file: UploadFile = File(...),
+    dpi: int = Form(150),
+):
+    """Convert every page of a PDF into JPEG images and return a ZIP archive."""
+    content = await file.read()
+    doc = fitz.open(stream=content, filetype="pdf")
+
+    zip_buffer = io.BytesIO()
+    with zipfile.ZipFile(zip_buffer, "w", zipfile.ZIP_DEFLATED) as zf:
+        for idx, page in enumerate(doc, start=1):
+            pix = page.get_pixmap(dpi=dpi)
+            img_bytes = pix.tobytes("jpeg")
+            zf.writestr(f"page_{idx}.jpg", img_bytes)
+    doc.close()
+
+    return Response(
+        content=zip_buffer.getvalue(),
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="pdf_images.zip"'},
+    )
+
+
+@router.post("/to-text")
+async def pdf_to_text(file: UploadFile = File(...)):
+    """Extract all text from a PDF into a downloadable .txt file."""
+    content = await file.read()
+    doc = fitz.open(stream=content, filetype="pdf")
+    full_text = "\n\n".join(
+        f"--- Page {i} ---\n{page.get_text('text').strip()}"
+        for i, page in enumerate(doc, start=1)
+    )
+    doc.close()
+
+    return Response(
+        content=full_text.encode("utf-8"),
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="extracted.txt"'},
+    )
+
+
+@router.post("/rotate")
+async def rotate_pdf(
+    file: UploadFile = File(...),
+    angle: int = Form(90),
+):
+    """Rotate all pages in a PDF by 90, 180, or 270 degrees."""
+    if angle not in (90, 180, 270):
+        raise HTTPException(status_code=400, detail="Angle must be 90, 180, or 270.")
+    content = await file.read()
+    doc = fitz.open(stream=content, filetype="pdf")
+    for page in doc:
+        page.set_rotation((page.rotation + angle) % 360)
+    output_bytes = doc.tobytes(deflate=True)
+    doc.close()
+    return Response(
+        content=output_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="rotated_{file.filename}"'},
+    )
+
+
+@router.post("/page-numbers")
+async def add_page_numbers(file: UploadFile = File(...)):
+    """Stamp 'Page X of N' at the bottom center of every page."""
+    content = await file.read()
+    doc = fitz.open(stream=content, filetype="pdf")
+    total = len(doc)
+    for idx, page in enumerate(doc, start=1):
+        rect = page.rect
+        page.insert_text(
+            fitz.Point(rect.width / 2 - 25, rect.height - 24),
+            f"{idx} / {total}",
+            fontsize=11,
+            color=(0.3, 0.3, 0.3),
+        )
+    output_bytes = doc.tobytes(deflate=True)
+    doc.close()
+    return Response(
+        content=output_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="numbered_{file.filename}"'},
+    )
+
+
+@router.post("/remove-pages")
+async def remove_pages(
+    file: UploadFile = File(...),
+    pages: str = Form("1"),
+):
+    """Remove specific 1-based pages (e.g. '1,3') from a PDF."""
+    content = await file.read()
+    doc = fitz.open(stream=content, filetype="pdf")
+    total = len(doc)
+    to_remove = sorted({int(p.strip()) - 1 for p in pages.split(",") if p.strip()}, reverse=True)
+    if not to_remove or any(p < 0 or p >= total for p in to_remove):
+        doc.close()
+        raise HTTPException(status_code=400, detail=f"Invalid page selection '{pages}' for {total}-page PDF.")
+    for p in to_remove:
+        doc.delete_page(p)
+    output_bytes = doc.tobytes(deflate=True)
+    doc.close()
+    return Response(
+        content=output_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="trimmed_{file.filename}"'},
+    )
+
+
+@router.post("/from-images")
+async def images_to_pdf(files: list[UploadFile] = File(...)):
+    """Convert one or more uploaded images (JPG/PNG) into a single PDF."""
+    out = fitz.open()
+    for f in files:
+        img_bytes = await f.read()
+        img_doc = fitz.open(stream=img_bytes, filetype=f.filename.split(".")[-1].lower())
+        pdf_bytes = img_doc.convert_to_pdf()
+        img_doc.close()
+        src = fitz.open("pdf", pdf_bytes)
+        out.insert_pdf(src)
+        src.close()
+    output_bytes = out.tobytes(deflate=True)
+    out.close()
+    return Response(
+        content=output_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="images.pdf"'},
+    )
+
+
+@router.post("/protect")
+async def protect_pdf(
+    file: UploadFile = File(...),
+    password: str = Form(...),
+):
+    """Encrypt a PDF with a user password."""
+    content = await file.read()
+    doc = fitz.open(stream=content, filetype="pdf")
+    output_bytes = doc.tobytes(
+        encryption=fitz.PDF_ENCRYPT_AES_256,
+        user_pw=password,
+        owner_pw=password,
+    )
+    doc.close()
+    return Response(
+        content=output_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="protected_{file.filename}"'},
+    )
+
+
+@router.post("/unlock")
+async def unlock_pdf(
+    file: UploadFile = File(...),
+    password: str = Form(...),
+):
+    """Remove password protection from an encrypted PDF."""
+    content = await file.read()
+    doc = fitz.open(stream=content, filetype="pdf")
+    if doc.needs_pass and not doc.authenticate(password):
+        doc.close()
+        raise HTTPException(status_code=401, detail="Incorrect PDF password.")
+    output_bytes = doc.tobytes(deflate=True)
+    doc.close()
+    return Response(
+        content=output_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="unlocked_{file.filename}"'},
+    )
+
+
+@router.post("/to-markdown")
+async def pdf_to_markdown(file: UploadFile = File(...)):
+    """Extract PDF content as a Markdown (.md) file."""
+    content = await file.read()
+    doc = fitz.open(stream=content, filetype="pdf")
+    md = "\n\n".join(
+        f"## Page {i}\n\n{page.get_text('text').strip()}"
+        for i, page in enumerate(doc, start=1)
+    )
+    doc.close()
+    return Response(
+        content=md.encode("utf-8"),
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="extracted.md"'},
+    )
+
+
+@router.post("/crop")
+async def crop_pdf(
+    file: UploadFile = File(...),
+    margin: float = Form(20.0),
+):
+    """Crop every page by trimming `margin` points from all 4 sides."""
+    content = await file.read()
+    doc = fitz.open(stream=content, filetype="pdf")
+    for page in doc:
+        r = page.rect
+        new_rect = fitz.Rect(
+            r.x0 + margin,
+            r.y0 + margin,
+            max(r.x0 + margin + 10, r.x1 - margin),
+            max(r.y0 + margin + 10, r.y1 - margin),
+        )
+        page.set_cropbox(new_rect)
+    output_bytes = doc.tobytes(deflate=True)
+    doc.close()
+    return Response(
+        content=output_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="cropped_{file.filename}"'},
+    )
+
+
+@router.post("/sign-image")
+async def sign_or_add_image(
+    file: UploadFile = File(...),
+    image: UploadFile = File(...),
+    page_number: int = Form(1),
+    x: float = Form(50.0),
+    y: float = Form(50.0),
+    width: float = Form(120.0),
+    height: float = Form(60.0),
+):
+    """Stamp a signature or image onto a specific 1-based page of a PDF."""
+    pdf_bytes = await file.read()
+    img_bytes = await image.read()
+    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    if page_number < 1 or page_number > len(doc):
+        doc.close()
+        raise HTTPException(status_code=400, detail=f"Invalid page_number {page_number} for {len(doc)}-page PDF.")
+    page = doc[page_number - 1]
+    rect = fitz.Rect(x, y, x + width, y + height)
+    page.insert_image(rect, stream=img_bytes)
+    output_bytes = doc.tobytes(deflate=True)
+    doc.close()
+    return Response(
+        content=output_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="signed_{file.filename}"'},
+    )

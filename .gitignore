@@ -1,0 +1,23 @@
+# Python / Backend
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+
+# Node / Next.js Admin
+admin/node_modules/
+admin/.next/
+admin/out/
+
+# Flutter / Mobile
+mobile/build/
+mobile/.dart_tool/
+mobile/.flutter-plugins
+mobile/.flutter-plugins-dependencies
+mobile/*.apk
+mobile/.idea/
+
+# OS / Misc
+.DS_Store
+*.log
