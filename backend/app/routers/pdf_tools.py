@@ -375,6 +375,37 @@ async def pdf_to_markdown(file: UploadFile = File(...)):
     )
 
 
+@router.post("/to-word")
+async def pdf_to_word(file: UploadFile = File(...)):
+    """Convert an uploaded PDF into an editable .docx Word document."""
+    import tempfile
+    import os
+    from pdf2docx import Converter
+
+    content = await file.read()
+    with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as pdf_tmp:
+        pdf_tmp.write(content)
+        pdf_path = pdf_tmp.name
+    docx_path = pdf_path.replace(".pdf", ".docx")
+    try:
+        cv = Converter(pdf_path)
+        cv.convert(docx_path)
+        cv.close()
+        with open(docx_path, "rb") as f:
+            docx_bytes = f.read()
+    finally:
+        if os.path.exists(pdf_path):
+            os.remove(pdf_path)
+        if os.path.exists(docx_path):
+            os.remove(docx_path)
+
+    return Response(
+        content=docx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": 'attachment; filename="converted.docx"'},
+    )
+
+
 @router.post("/crop")
 async def crop_pdf(
     file: UploadFile = File(...),

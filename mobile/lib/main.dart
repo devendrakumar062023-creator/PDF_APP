@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart';
+import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -220,6 +221,35 @@ class LocalPdfService {
     final bytes = await doc.save();
     doc.dispose();
     return _saveTemp(bytes, 'signed.pdf');
+  }
+
+  static Future<File> protectPdf(String path, String password) async {
+    final doc = sf.PdfDocument(inputBytes: await File(path).readAsBytes());
+    doc.security.userPassword = password;
+    doc.security.ownerPassword = password;
+    final bytes = await doc.save();
+    doc.dispose();
+    return _saveTemp(bytes, 'protected.pdf');
+  }
+
+  static Future<File> unlockPdf(String path, String password) async {
+    final doc = sf.PdfDocument(inputBytes: await File(path).readAsBytes(), password: password);
+    doc.security.userPassword = '';
+    doc.security.ownerPassword = '';
+    final bytes = await doc.save();
+    doc.dispose();
+    return _saveTemp(bytes, 'unlocked.pdf');
+  }
+
+  static Future<String> ocrImage(String imagePath) async {
+    final recognizer = TextRecognizer(script: TextRecognitionScript.latin);
+    try {
+      final input = InputImage.fromFilePath(imagePath);
+      final result = await recognizer.processImage(input);
+      return result.text.trim();
+    } finally {
+      await recognizer.close();
+    }
   }
 
   static Future<File> imagesToPdf(List<String> imagePaths) async {
@@ -929,6 +959,53 @@ class _PdfToolsTabState extends State<PdfToolsTab> {
     }
   }
 
+  Future<void> _runPasswordTool({required bool protect}) async {
+    final controller = TextEditingController();
+    final pw = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(protect ? 'Protect PDF with Password' : 'Unlock PDF'),
+        content: TextField(
+          controller: controller,
+          obscureText: true,
+          decoration: const InputDecoration(labelText: 'Password'),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, controller.text), child: const Text('Next')),
+        ],
+      ),
+    );
+    if (pw == null || pw.isEmpty) return;
+    await _runLocalTool(
+      action: (p) => protect ? LocalPdfService.protectPdf(p.first, pw) : LocalPdfService.unlockPdf(p.first, pw),
+      outputName: protect ? 'protected.pdf' : 'unlocked.pdf',
+    );
+  }
+
+  Future<void> _runOcrTool() async {
+    final res = await FilePicker.platform.pickFiles(type: FileType.image);
+    final path = res?.files.single.path;
+    if (path == null) return;
+    setState(() => _busy = true);
+    try {
+      final text = await LocalPdfService.ocrImage(path);
+      if (!mounted) return;
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Extracted Text (OCR)'),
+          content: SingleChildScrollView(child: SelectableText(text.isEmpty ? 'No text detected.' : text)),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+        ),
+      );
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('OCR error: $e')));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _runESignTool() async {
     final sigBytes = await showDialog<Uint8List>(
       context: context,
@@ -1106,11 +1183,14 @@ class _PdfToolsTabState extends State<PdfToolsTab> {
           ('Remove Mark', Icons.layers_clear_rounded, Colors.redAccent, _runRemoveWatermarkTool),
           ('Page Numbers', Icons.format_list_numbered_rounded, Colors.blue, () => _runLocalTool(action: (p) => LocalPdfService.pageNumbers(p.first), outputName: 'numbered.pdf')),
           ('E-Sign PDF', Icons.draw_rounded, Colors.indigo, _runESignTool),
+          ('Lock PDF', Icons.lock_rounded, Colors.deepPurple, () => _runPasswordTool(protect: true)),
+          ('Unlock PDF', Icons.lock_open_rounded, Colors.green.shade700, () => _runPasswordTool(protect: false)),
         ],
       ),
       (
         'Smart Tools (Offline)',
         [
+          ('OCR Scan', Icons.document_scanner_outlined, Colors.indigo, _runOcrTool),
           ('Compare PDFs', Icons.compare_rounded, Colors.deepPurple, _runCompareTool),
           ('Receipt Scan', Icons.receipt_long_rounded, Colors.teal, _runReceiptTool),
         ],
@@ -1118,6 +1198,7 @@ class _PdfToolsTabState extends State<PdfToolsTab> {
       (
         'Convert (Cloud)',
         [
+          ('PDF to Word', Icons.description_rounded, Colors.blue.shade700, () => _runTool(endpoint: 'to-word', outputName: 'converted.docx')),
           ('PDF to JPGs', Icons.image_rounded, Colors.deepOrange, () => _runTool(endpoint: 'to-images', outputName: 'pdf_images.zip')),
           ('Long Picture', Icons.view_day_rounded, Colors.indigoAccent, () => _runTool(endpoint: 'to-long-image', outputName: 'long_picture.jpg')),
           ('PDF to Text', Icons.text_snippet_rounded, Colors.cyan, () => _runTool(endpoint: 'to-text', outputName: 'extracted.txt')),
