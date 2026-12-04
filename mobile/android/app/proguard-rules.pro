@@ -1,4 +1,3 @@
--dontwarn com.google.mlkit.vision.text.**
--dontwarn com.google.mlkit.vision.barcode.**
--keep class com.google.mlkit.vision.barcode.** { *; }
--keep class com.google.mlkit.vision.text.** { *; }
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.play.core.**
+-keep class com.google.mlkit.** { *; }

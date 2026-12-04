@@ -264,11 +264,15 @@ class LocalPdfService {
   }
 
   static Future<List<Map<String, dynamic>>> loadInvoices() async {
-    final dir = await getApplicationDocumentsDirectory();
-    final file = File('${dir.path}/invoices.json');
-    if (!await file.exists()) return [];
-    final raw = await file.readAsString();
-    return List<Map<String, dynamic>>.from(jsonDecode(raw));
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File('${dir.path}/invoices.json');
+      if (!await file.exists()) return [];
+      final raw = await file.readAsString();
+      return List<Map<String, dynamic>>.from(jsonDecode(raw));
+    } catch (_) {
+      return [];
+    }
   }
 
   static Future<void> saveInvoices(List<Map<String, dynamic>> list) async {
@@ -278,10 +282,14 @@ class LocalPdfService {
   }
 
   static Future<Map<String, String>> loadBusinessProfile() async {
-    final dir = await getApplicationDocumentsDirectory();
-    final file = File('${dir.path}/business_profile.json');
-    if (!await file.exists()) return {};
-    return Map<String, String>.from(jsonDecode(await file.readAsString()));
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File('${dir.path}/business_profile.json');
+      if (!await file.exists()) return {};
+      return Map<String, String>.from(jsonDecode(await file.readAsString()));
+    } catch (_) {
+      return {};
+    }
   }
 
   static Future<void> saveBusinessProfile(Map<String, String> profile) async {
@@ -291,12 +299,16 @@ class LocalPdfService {
   }
 
   static Future<List<Map<String, String>>> loadRecentFiles() async {
-    final dir = await getApplicationDocumentsDirectory();
-    final file = File('${dir.path}/recent_files.json');
-    if (!await file.exists()) return [];
-    return List<Map<String, String>>.from(
-      (jsonDecode(await file.readAsString()) as List).map((e) => Map<String, String>.from(e)),
-    );
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File('${dir.path}/recent_files.json');
+      if (!await file.exists()) return [];
+      return List<Map<String, String>>.from(
+        (jsonDecode(await file.readAsString()) as List).map((e) => Map<String, String>.from(e)),
+      );
+    } catch (_) {
+      return [];
+    }
   }
 
   static Future<void> addRecentFile(String path, String name) async {
