@@ -129,6 +129,31 @@ async def watermark_pdf(
     )
 
 
+@router.post("/remove-watermark")
+async def remove_watermark(
+    file: UploadFile = File(...),
+    text: str = Form("CONFIDENTIAL"),
+):
+    """Remove watermark annotations or matching watermark text from every page."""
+    content = await file.read()
+    doc = fitz.open(stream=content, filetype="pdf")
+    for page in doc:
+        for annot in list(page.annots() or []):
+            if annot.type[0] in (fitz.PDF_ANNOT_STAMP, fitz.PDF_ANNOT_WATERMARK, fitz.PDF_ANNOT_FREE_TEXT):
+                page.delete_annot(annot)
+        if text.strip():
+            for rect in page.search_for(text.strip()):
+                page.add_redact_annot(rect, fill=(1, 1, 1))
+            page.apply_redactions()
+    output_bytes = doc.tobytes(deflate=True)
+    doc.close()
+    return Response(
+        content=output_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="unwatermarked_{file.filename}"'},
+    )
+
+
 @router.post("/to-images")
 async def pdf_to_images(
     file: UploadFile = File(...),
@@ -150,6 +175,38 @@ async def pdf_to_images(
         content=zip_buffer.getvalue(),
         media_type="application/zip",
         headers={"Content-Disposition": 'attachment; filename="pdf_images.zip"'},
+    )
+
+
+@router.post("/to-long-image")
+async def pdf_to_long_image(
+    file: UploadFile = File(...),
+    dpi: int = Form(120),
+):
+    """Stitch all PDF pages vertically into a single tall JPEG image."""
+    content = await file.read()
+    doc = fitz.open(stream=content, filetype="pdf")
+    pixmaps = [page.get_pixmap(dpi=dpi) for page in doc]
+    doc.close()
+
+    if not pixmaps:
+        raise HTTPException(status_code=400, detail="PDF has no pages.")
+
+    total_w = max(p.width for p in pixmaps)
+    total_h = sum(p.height for p in pixmaps)
+    out = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, total_w, total_h), 0)
+    out.set_rect(out.irect, (255, 255, 255))
+
+    y_offset = 0
+    for p in pixmaps:
+        p.set_origin(0, y_offset)
+        out.copy(p, p.irect)
+        y_offset += p.height
+
+    return Response(
+        content=out.tobytes("jpeg", jpg_quality=85),
+        media_type="image/jpeg",
+        headers={"Content-Disposition": 'attachment; filename="long_picture.jpg"'},
     )
 
 

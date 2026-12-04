@@ -12,7 +12,7 @@ void main() {
     await tester.tap(find.text('Tools'));
     await tester.pumpAndSettle();
     expect(find.text('View / Read'), findsOneWidget);
-    expect(find.text('Compress'), findsOneWidget);
+    expect(find.text('Organize (Offline)'), findsOneWidget);
 
     await tester.tap(find.text('Cloud AI'));
     await tester.pumpAndSettle();
