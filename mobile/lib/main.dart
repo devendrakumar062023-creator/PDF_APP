@@ -437,19 +437,17 @@ class LocalPdfService {
     g.drawString('Target / Customer', regularFont, bounds: const Rect.fromLTWH(0, 100, 200, 16));
     g.drawString(customerName, boldFont, brush: sf.PdfSolidBrush(accent), bounds: const Rect.fromLTWH(0, 118, 240, 20));
 
-    final today = DateTime.now().toIso8601String().split('T').first;
+    final now = DateTime.now();
+    final dateTimeStr = '${now.toIso8601String().split('T').first} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
     final doneCount = steps.where((s) => s.$2).length;
-    final metaGrid = sf.PdfGrid();
-    metaGrid.columns.add(count: 2);
-    metaGrid.style.cellPadding = sf.PdfPaddings(left: 6, right: 6, top: 4, bottom: 4);
-    for (final pair in [('Date', today), ('Completed', '$doneCount / ${steps.length}')]) {
-      final r = metaGrid.rows.add();
-      r.cells[0].value = pair.$1;
-      r.cells[0].style = sf.PdfGridCellStyle(backgroundBrush: sf.PdfSolidBrush(accent), textBrush: sf.PdfBrushes.white, font: boldFont);
-      r.cells[1].value = pair.$2;
-      r.cells[1].style = sf.PdfGridCellStyle(font: regularFont);
+    final metaRows = [('Date & Time', dateTimeStr), ('Completed', '$doneCount / ${steps.length}')];
+    for (int i = 0; i < metaRows.length; i++) {
+      final ry = 100.0 + (i * 22.0);
+      g.drawRectangle(brush: sf.PdfSolidBrush(accent), bounds: Rect.fromLTWH(295, ry, 90, 22));
+      g.drawRectangle(pen: sf.PdfPen(sf.PdfColor(220, 220, 220)), bounds: Rect.fromLTWH(385, ry, 130, 22));
+      g.drawString(metaRows[i].$1, boldFont, brush: sf.PdfBrushes.white, bounds: Rect.fromLTWH(301, ry + 4, 80, 16));
+      g.drawString(metaRows[i].$2, regularFont, bounds: Rect.fromLTWH(391, ry + 4, 120, 16));
     }
-    metaGrid.draw(page: page, bounds: const Rect.fromLTWH(295, 100, 220, 60));
 
     // 4. Padded Checklist Table
     final grid = sf.PdfGrid();

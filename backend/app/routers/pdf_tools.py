@@ -406,6 +406,90 @@ async def pdf_to_word(file: UploadFile = File(...)):
     )
 
 
+@router.post("/generate-invoice")
+async def generate_invoice(
+    company_name: str = Form("My Company"),
+    customer_name: str = Form("Customer"),
+    template: str = Form("Service"),
+    invoice_no: str = Form("INV-0001"),
+    currency: str = Form("INR "),
+    notes: str = Form("Thank you for your business."),
+    items_json: str = Form('[{"name":"Service","qty":1,"price":500}]'),
+    discount_percent: float = Form(0.0),
+    gst_percent: float = Form(18.0),
+    logo: UploadFile | None = File(None),
+):
+    """Generate a styled A4 invoice PDF with industry template, logo, items, discount, and GST."""
+    import json
+
+    items = json.loads(items_json)
+    doc = fitz.open()
+    page = doc.new_page(width=595, height=842)
+
+    presets = {
+        "Service": ((0.71, 0.33, 0.04), "PROFORMA INVOICE"),
+        "Retail": ((0.12, 0.23, 0.54), "TAX INVOICE"),
+        "Construction": ((0.02, 0.37, 0.27), "CONSTRUCTION INVOICE"),
+        "Medical": ((0.09, 0.64, 0.29), "MEDICAL INVOICE"),
+        "Hotel": ((0.15, 0.39, 0.92), "HOTEL INVOICE"),
+        "Delivery": ((0.11, 0.31, 0.85), "DELIVERY INVOICE"),
+    }
+    hdr_color, title_text = presets.get(template, presets["Service"])
+    page.draw_rect(fitz.Rect(0, 0, 595, 85), color=hdr_color, fill=hdr_color)
+
+    if logo is not None:
+        logo_bytes = await logo.read()
+        if logo_bytes:
+            page.insert_image(fitz.Rect(20, 15, 72, 67), stream=logo_bytes)
+
+    page.insert_text((85, 38), company_name, fontsize=18, color=(1, 1, 1))
+    page.insert_text((85, 60), title_text, fontsize=11, color=(0.9, 0.9, 0.9))
+    page.insert_text((430, 45), invoice_no, fontsize=12, color=(1, 1, 1))
+    page.insert_text((30, 112), f"Bill To: {customer_name}", fontsize=12)
+
+    page.draw_rect(fitz.Rect(30, 132, 565, 154), color=hdr_color, fill=hdr_color)
+    page.insert_text((38, 147), "Item                                Qty        Price         Total", fontsize=10, color=(1, 1, 1))
+
+    y = 172
+    subtotal = 0.0
+    for it in items:
+        qty = float(it.get("qty", 1))
+        price = float(it.get("price", 0))
+        line_total = qty * price
+        subtotal += line_total
+        name = str(it.get("name", "Item"))[:28]
+        page.insert_text((38, y), f"{name:<28}  {qty:<8g}  {currency}{price:<9.2f}  {currency}{line_total:.2f}", fontsize=10)
+        y += 20
+
+    discount = subtotal * (discount_percent / 100.0)
+    taxable = subtotal - discount
+    gst = taxable * (gst_percent / 100.0)
+    grand_total = taxable + gst
+
+    y += 20
+    page.draw_line(fitz.Point(330, y), fitz.Point(565, y))
+    y += 20
+    for label, val in [
+        ("Subtotal:", f"{currency}{subtotal:.2f}"),
+        (f"Discount ({discount_percent:g}%):", f"-{currency}{discount:.2f}"),
+        (f"GST ({gst_percent:g}%):", f"+{currency}{gst:.2f}"),
+    ]:
+        page.insert_text((335, y), f"{label} {val}", fontsize=10)
+        y += 18
+
+    page.draw_rect(fitz.Rect(330, y, 565, y + 26), color=hdr_color, fill=hdr_color)
+    page.insert_text((338, y + 17), f"Balance Due: {currency}{grand_total:.2f}", fontsize=11, color=(1, 1, 1))
+    page.insert_text((30, y + 40), f"Notes: {notes}", fontsize=9, color=(0.35, 0.35, 0.35))
+
+    out_bytes = doc.tobytes(deflate=True)
+    doc.close()
+    return Response(
+        content=out_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="invoice.pdf"'},
+    )
+
+
 @router.post("/crop")
 async def crop_pdf(
     file: UploadFile = File(...),
