@@ -5,6 +5,7 @@ import 'dart:ui' show PlatformDispatcher, Rect, Size;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:google_mlkit_barcode_scanning/google_mlkit_barcode_scanning.dart';
 import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart';
@@ -16,6 +17,7 @@ import 'package:pdfrx/pdfrx.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart' as sf;
+import 'package:url_launcher/url_launcher.dart';
 
 /// Reusable, connection-pooled API client for the SaaS backend.
 class PdfApiService {
@@ -145,17 +147,31 @@ class LocalPdfService {
     return _saveTemp(bytes, 'rotated.pdf');
   }
 
-  static Future<File> watermark(String path, {String text = 'CONFIDENTIAL'}) async {
+  static Future<File> watermark(String path, {String text = 'CONFIDENTIAL', double? normX, double? normY}) async {
     final doc = sf.PdfDocument(inputBytes: await File(path).readAsBytes());
-    final font = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 36);
+    final font = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 28);
     final brush = sf.PdfSolidBrush(sf.PdfColor(180, 180, 180, 128));
     for (int i = 0; i < doc.pages.count; i++) {
       final p = doc.pages[i];
-      p.graphics.drawString(text, font, brush: brush, bounds: Rect.fromLTWH(60, p.size.height / 2, 400, 60));
+      final x = (normX != null) ? (normX * p.size.width).clamp(10.0, p.size.width - 120) : 60.0;
+      final y = (normY != null) ? (normY * p.size.height).clamp(10.0, p.size.height - 40) : p.size.height / 2;
+      p.graphics.drawString(text, font, brush: brush, bounds: Rect.fromLTWH(x, y, 400, 60));
     }
     final bytes = await doc.save();
     doc.dispose();
     return _saveTemp(bytes, 'watermarked.pdf');
+  }
+
+  static Future<File> highlightText(String path, String query) async {
+    final doc = sf.PdfDocument(inputBytes: await File(path).readAsBytes());
+    final matches = sf.PdfTextExtractor(doc).findText([query]);
+    final brush = sf.PdfSolidBrush(sf.PdfColor(255, 235, 59, 120));
+    for (final m in matches) {
+      doc.pages[m.pageIndex].graphics.drawRectangle(brush: brush, bounds: m.bounds);
+    }
+    final bytes = await doc.save();
+    doc.dispose();
+    return _saveTemp(bytes, 'highlighted.pdf');
   }
 
   static Future<File> pageNumbers(String path) async {
@@ -212,13 +228,15 @@ class LocalPdfService {
     return splitPages(path, orderExpr);
   }
 
-  static Future<File> signWithImage(String pdfPath, Uint8List sigPngBytes) async {
+  static Future<File> signWithImage(String pdfPath, Uint8List sigPngBytes, {double? normX, double? normY}) async {
     final doc = sf.PdfDocument(inputBytes: await File(pdfPath).readAsBytes());
     if (doc.pages.count > 0) {
       final page = doc.pages[0];
+      final x = (normX != null) ? (normX * page.size.width).clamp(10.0, page.size.width - 150) : page.size.width - 170;
+      final y = (normY != null) ? (normY * page.size.height).clamp(10.0, page.size.height - 70) : page.size.height - 90;
       page.graphics.drawImage(
         sf.PdfBitmap(sigPngBytes),
-        Rect.fromLTWH(page.size.width - 170, page.size.height - 90, 140, 60),
+        Rect.fromLTWH(x, y, 140, 60),
       );
     }
     final bytes = await doc.save();
@@ -486,6 +504,435 @@ class LocalPdfService {
     final bytes = await doc.save();
     doc.dispose();
     return _saveTemp(bytes, 'service_checklist.pdf');
+  }
+
+  static Future<File> generateBusinessCardPdf({
+    required String name,
+    required String businessName,
+    required String phone,
+    required String email,
+    required String websiteOrWhatsapp,
+    String theme = 'Dark Slate',
+    String qrType = 'WhatsApp',
+    Uint8List? logoBytes,
+  }) async {
+    final doc = sf.PdfDocument();
+    doc.pageSettings.orientation = sf.PdfPageOrientation.landscape;
+    doc.pageSettings.size = const Size(504, 288); // 7 x 4 inch visiting card
+    doc.pageSettings.margins.all = 0;
+    final page = doc.pages.add();
+    final g = page.graphics;
+
+    final themes = <String, (sf.PdfColor, sf.PdfColor, sf.PdfColor)>{
+      'Dark Slate': (sf.PdfColor(20, 20, 22), sf.PdfColor(212, 175, 55), sf.PdfColor(255, 255, 255)),
+      'Royal Blue': (sf.PdfColor(15, 23, 74), sf.PdfColor(212, 175, 55), sf.PdfColor(255, 255, 255)),
+      'Emerald': (sf.PdfColor(6, 78, 59), sf.PdfColor(212, 175, 55), sf.PdfColor(255, 255, 255)),
+      'Burgundy': (sf.PdfColor(255, 255, 255), sf.PdfColor(185, 28, 28), sf.PdfColor(15, 23, 42)),
+      'Classic White': (sf.PdfColor(255, 255, 255), sf.PdfColor(15, 38, 76), sf.PdfColor(15, 23, 42)),
+    };
+    final (bg, accent, textCol) = themes[theme] ?? themes['Dark Slate']!;
+
+    g.drawRectangle(brush: sf.PdfSolidBrush(bg), bounds: const Rect.fromLTWH(0, 0, 504, 288));
+    // Luxury outer border & geometric accent ribbon
+    g.drawRectangle(pen: sf.PdfPen(accent, width: 2), bounds: const Rect.fromLTWH(10, 10, 484, 268));
+    g.drawRectangle(brush: sf.PdfSolidBrush(accent), bounds: const Rect.fromLTWH(0, 0, 16, 288));
+    g.drawRectangle(brush: sf.PdfSolidBrush(accent), bounds: const Rect.fromLTWH(0, 266, 504, 22));
+
+    if (logoBytes != null) {
+      g.drawImage(sf.PdfBitmap(logoBytes), const Rect.fromLTWH(34, 28, 54, 54));
+    }
+    g.drawString(
+      name,
+      sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 22, style: sf.PdfFontStyle.bold),
+      brush: sf.PdfSolidBrush(textCol),
+      bounds: const Rect.fromLTWH(34, 96, 290, 30),
+    );
+    g.drawString(
+      businessName,
+      sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 14),
+      brush: sf.PdfSolidBrush(accent),
+      bounds: const Rect.fromLTWH(34, 128, 290, 22),
+    );
+    g.drawString(
+      'Phone: $phone\nEmail: $email',
+      sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 11),
+      brush: sf.PdfSolidBrush(textCol),
+      bounds: const Rect.fromLTWH(34, 175, 290, 45),
+    );
+    final qrTarget = qrType == 'Phone'
+        ? 'tel:$phone'
+        : (websiteOrWhatsapp.trim().isNotEmpty ? websiteOrWhatsapp.trim() : 'tel:$phone');
+    if (websiteOrWhatsapp.trim().isNotEmpty) {
+      final linkRect = const Rect.fromLTWH(34, 218, 160, 22);
+      g.drawRectangle(brush: sf.PdfSolidBrush(accent), bounds: linkRect);
+      g.drawString(
+        'Open $qrType',
+        sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 10, style: sf.PdfFontStyle.bold),
+        brush: sf.PdfBrushes.white,
+        bounds: const Rect.fromLTWH(34, 223, 160, 16),
+        format: sf.PdfStringFormat(alignment: sf.PdfTextAlignment.center),
+      );
+      page.annotations.add(sf.PdfUriAnnotation(bounds: linkRect, uri: qrTarget));
+    }
+    final qrPainter = QrPainter(data: qrTarget, version: QrVersions.auto, gapless: true);
+    final qrData = await qrPainter.toImageData(200);
+    if (qrData != null) {
+      g.drawRectangle(brush: sf.PdfBrushes.white, bounds: const Rect.fromLTWH(354, 64, 118, 118));
+      g.drawImage(sf.PdfBitmap(qrData.buffer.asUint8List()), const Rect.fromLTWH(360, 70, 106, 106));
+      g.drawString(
+        'Scan for $qrType',
+        sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 10),
+        brush: sf.PdfSolidBrush(textCol),
+        bounds: const Rect.fromLTWH(354, 190, 118, 18),
+        format: sf.PdfStringFormat(alignment: sf.PdfTextAlignment.center),
+      );
+    }
+
+    final bytes = await doc.save();
+    doc.dispose();
+    return _saveTemp(bytes, 'business_card.pdf');
+  }
+
+  static Future<List<Map<String, dynamic>>> loadCatalogs() async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File('${dir.path}/catalogs.json');
+      if (!await file.exists()) return [];
+      return List<Map<String, dynamic>>.from(jsonDecode(await file.readAsString()));
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static Future<void> saveCatalogs(List<Map<String, dynamic>> list) async {
+    final dir = await getApplicationDocumentsDirectory();
+    await File('${dir.path}/catalogs.json').writeAsString(jsonEncode(list), flush: true);
+  }
+
+  static Future<File> generateCatalogPdf({
+    required String businessName,
+    required String whatsappNumber,
+    required String instagramUrl,
+    required String facebookUrl,
+    required List<Map<String, dynamic>> products,
+    String address = '',
+    String mapUrl = '',
+    String theme = 'Indigo',
+    Uint8List? logoBytes,
+  }) async {
+    final doc = sf.PdfDocument();
+    final bold = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 12, style: sf.PdfFontStyle.bold);
+    final regular = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 10);
+    final themes = <String, sf.PdfColor>{
+      'Indigo': sf.PdfColor(79, 70, 229),
+      'Emerald': sf.PdfColor(5, 150, 105),
+      'Crimson': sf.PdfColor(185, 28, 28),
+      'Royal Blue': sf.PdfColor(30, 58, 138),
+      'Dark Slate': sf.PdfColor(15, 23, 42),
+    };
+    final accent = themes[theme] ?? themes['Indigo']!;
+
+    sf.PdfPage page = doc.pages.add();
+    sf.PdfGraphics g = page.graphics;
+
+    void drawHeader(sf.PdfGraphics gr) {
+      gr.drawRectangle(brush: sf.PdfSolidBrush(accent), bounds: const Rect.fromLTWH(0, 0, 515, 64));
+      if (logoBytes != null) {
+        gr.drawImage(sf.PdfBitmap(logoBytes), const Rect.fromLTWH(12, 12, 40, 40));
+      }
+      gr.drawString(businessName, sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 16, style: sf.PdfFontStyle.bold),
+          brush: sf.PdfBrushes.white, bounds: Rect.fromLTWH(logoBytes != null ? 62 : 16, 12, 300, 22));
+      if (address.trim().isNotEmpty) {
+        gr.drawString(address.trim(), regular, brush: sf.PdfBrushes.white, bounds: Rect.fromLTWH(logoBytes != null ? 62 : 16, 36, 320, 18));
+      }
+      gr.drawString('CATALOG', bold, brush: sf.PdfBrushes.white, bounds: const Rect.fromLTWH(400, 22, 100, 20), format: sf.PdfStringFormat(alignment: sf.PdfTextAlignment.right));
+    }
+
+    drawHeader(g);
+
+    for (int i = 0; i < products.length; i++) {
+      final idxOnPage = i % 6;
+      if (i > 0 && idxOnPage == 0) {
+        page = doc.pages.add();
+        g = page.graphics;
+        drawHeader(g);
+      }
+      final col = idxOnPage % 2;
+      final row = idxOnPage ~/ 2;
+      final x = col * 262.0;
+      final y = 76.0 + row * 210.0;
+
+      g.drawRectangle(brush: sf.PdfBrushes.white, pen: sf.PdfPen(accent, width: 1.2), bounds: Rect.fromLTWH(x, y, 250, 198));
+      final imgPath = products[i]['imagePath'] as String?;
+      if (imgPath != null && imgPath.isNotEmpty && await File(imgPath).exists()) {
+        final imgBytes = await File(imgPath).readAsBytes();
+        g.drawImage(sf.PdfBitmap(imgBytes), Rect.fromLTWH(x + 8, y + 8, 234, 90));
+      }
+      g.drawLine(sf.PdfPen(sf.PdfColor(230, 230, 230)), Offset(x + 8, y + 102), Offset(x + 242, y + 102));
+      final pName = products[i]['name'].toString();
+      final pPrice = products[i]['price'].toString();
+      final pDesc = products[i]['desc']?.toString() ?? '';
+      g.drawString(pName, bold, bounds: Rect.fromLTWH(x + 8, y + 108, 145, 18));
+      g.drawRectangle(brush: sf.PdfSolidBrush(accent), bounds: Rect.fromLTWH(x + 158, y + 106, 84, 18));
+      g.drawString('INR $pPrice', regular,
+          brush: sf.PdfBrushes.white,
+          bounds: Rect.fromLTWH(x + 158, y + 108, 84, 16),
+          format: sf.PdfStringFormat(alignment: sf.PdfTextAlignment.center));
+      g.drawString(pDesc, regular, bounds: Rect.fromLTWH(x + 8, y + 132, 234, 30));
+
+      final cleanWa = whatsappNumber.replaceAll(RegExp(r'[^0-9]'), '');
+      if (cleanWa.isNotEmpty) {
+        final waRect = Rect.fromLTWH(x + 8, y + 168, 234, 22);
+        g.drawRectangle(brush: sf.PdfSolidBrush(sf.PdfColor(22, 163, 74)), bounds: waRect);
+        g.drawString('Order on WhatsApp', regular,
+            brush: sf.PdfBrushes.white,
+            bounds: Rect.fromLTWH(x + 8, y + 172, 234, 16),
+            format: sf.PdfStringFormat(alignment: sf.PdfTextAlignment.center));
+        final msg = Uri.encodeComponent('Hi, I want to order $pName (INR $pPrice)');
+        page.annotations.add(sf.PdfUriAnnotation(bounds: waRect, uri: 'https://wa.me/$cleanWa?text=$msg'));
+      }
+    }
+
+    final footerBtns = <(String, String, sf.PdfColor)>[
+      if (instagramUrl.trim().isNotEmpty) ('Instagram', instagramUrl.trim(), sf.PdfColor(219, 39, 119)),
+      if (facebookUrl.trim().isNotEmpty) ('Facebook', facebookUrl.trim(), sf.PdfColor(24, 119, 242)),
+      if (mapUrl.trim().isNotEmpty) ('View Map / Location', mapUrl.trim(), sf.PdfColor(220, 38, 38)),
+    ];
+    for (int i = 0; i < footerBtns.length; i++) {
+      final bx = i * 172.0;
+      final rect = Rect.fromLTWH(bx, 718, 162, 26);
+      g.drawRectangle(brush: sf.PdfSolidBrush(footerBtns[i].$3), bounds: rect);
+      g.drawString(footerBtns[i].$1, regular,
+          brush: sf.PdfBrushes.white,
+          bounds: Rect.fromLTWH(bx, 724, 162, 16),
+          format: sf.PdfStringFormat(alignment: sf.PdfTextAlignment.center));
+      page.annotations.add(sf.PdfUriAnnotation(bounds: rect, uri: footerBtns[i].$2));
+    }
+
+    final bytes = await doc.save();
+    doc.dispose();
+    return _saveTemp(bytes, 'catalog.pdf');
+  }
+
+  static Future<File> generateUpiPosterPdf({
+    required String businessName,
+    required String upiId,
+    required String phone,
+    String amount = '',
+    String theme = 'Indigo',
+    String whatsappUrl = '',
+    String instagramUrl = '',
+    String facebookUrl = '',
+    Uint8List? logoBytes,
+  }) async {
+    final doc = sf.PdfDocument();
+    final page = doc.pages.add();
+    final g = page.graphics;
+
+    final themes = <String, sf.PdfColor>{
+      'GPay Classic': sf.PdfColor(66, 133, 244),
+      'Indigo': sf.PdfColor(79, 70, 229),
+      'Emerald': sf.PdfColor(5, 150, 105),
+      'Royal Blue': sf.PdfColor(30, 58, 138),
+      'Crimson': sf.PdfColor(185, 28, 28),
+      'Dark Slate': sf.PdfColor(15, 23, 42),
+    };
+    final accent = themes[theme] ?? themes['GPay Classic']!;
+    final bold = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 18, style: sf.PdfFontStyle.bold);
+    final regular = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 12);
+
+    // Outer colored standee background + crisp white card
+    g.drawRectangle(brush: sf.PdfSolidBrush(accent), bounds: const Rect.fromLTWH(0, 0, 515, 760));
+    g.drawRectangle(brush: sf.PdfBrushes.white, bounds: const Rect.fromLTWH(20, 20, 475, 680));
+    if (theme == 'GPay Classic') {
+      if (logoBytes != null) {
+        g.drawImage(sf.PdfBitmap(logoBytes), const Rect.fromLTWH(230, 36, 54, 54));
+      }
+      g.drawString(businessName, bold, bounds: const Rect.fromLTWH(40, 100, 435, 26), format: sf.PdfStringFormat(alignment: sf.PdfTextAlignment.center));
+      g.drawString('ACCEPTED HERE  •  SCAN & PAY', regular, bounds: const Rect.fromLTWH(40, 128, 435, 20), format: sf.PdfStringFormat(alignment: sf.PdfTextAlignment.center));
+    } else {
+      g.drawRectangle(brush: sf.PdfSolidBrush(accent), bounds: const Rect.fromLTWH(20, 20, 475, 95));
+      if (logoBytes != null) {
+        g.drawImage(sf.PdfBitmap(logoBytes), const Rect.fromLTWH(36, 40, 54, 54));
+      }
+      g.drawString(businessName, bold, brush: sf.PdfBrushes.white, bounds: Rect.fromLTWH(logoBytes != null ? 104 : 40, 42, 380, 26));
+      g.drawString('SCAN & PAY (GPay • PhonePe • Paytm • BHIM)', regular,
+          brush: sf.PdfBrushes.white, bounds: Rect.fromLTWH(logoBytes != null ? 104 : 40, 72, 380, 20));
+    }
+
+    final encodedPn = Uri.encodeComponent(businessName);
+    final amtParam = amount.trim().isNotEmpty ? '&am=${amount.trim()}' : '';
+    final upiUri = 'upi://pay?pa=${upiId.trim()}&pn=$encodedPn$amtParam&cu=INR';
+
+    final qrPainter = QrPainter(data: upiUri, version: QrVersions.auto, gapless: true);
+    final qrData = await qrPainter.toImageData(320);
+    if (qrData != null) {
+      g.drawRectangle(pen: sf.PdfPen(accent, width: 2), bounds: const Rect.fromLTWH(127, 165, 260, 260));
+      g.drawImage(sf.PdfBitmap(qrData.buffer.asUint8List()), const Rect.fromLTWH(137, 175, 240, 240));
+    }
+
+    g.drawString(
+      'UPI ID: ${upiId.trim()}${amount.trim().isNotEmpty ? "\nAmount: INR ${amount.trim()}" : ""}${phone.trim().isNotEmpty ? "\nPhone: ${phone.trim()}" : ""}',
+      sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 13, style: sf.PdfFontStyle.bold),
+      bounds: const Rect.fromLTWH(40, 440, 435, 70),
+      format: sf.PdfStringFormat(alignment: sf.PdfTextAlignment.center),
+    );
+
+    final links = <(String, String)>[
+      if (whatsappUrl.trim().isNotEmpty) ('WhatsApp', whatsappUrl.trim()),
+      if (instagramUrl.trim().isNotEmpty) ('Instagram', instagramUrl.trim()),
+      if (facebookUrl.trim().isNotEmpty) ('Facebook', facebookUrl.trim()),
+    ];
+    for (int i = 0; i < links.length; i++) {
+      final lx = 40.0 + (i * 150.0);
+      final rect = Rect.fromLTWH(lx, 530, 135, 30);
+      g.drawRectangle(brush: sf.PdfSolidBrush(accent), bounds: rect);
+      g.drawString(links[i].$1, regular,
+          brush: sf.PdfBrushes.white,
+          bounds: Rect.fromLTWH(lx, 538, 135, 18),
+          format: sf.PdfStringFormat(alignment: sf.PdfTextAlignment.center));
+      page.annotations.add(sf.PdfUriAnnotation(bounds: rect, uri: links[i].$2));
+    }
+    g.drawString(
+      'GPay  •  PhonePe  •  Paytm  •  BHIM  •  UPI',
+      sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 11, style: sf.PdfFontStyle.bold),
+      bounds: const Rect.fromLTWH(40, 650, 435, 20),
+      format: sf.PdfStringFormat(alignment: sf.PdfTextAlignment.center),
+    );
+
+    // 4-Color Google / UPI Bottom Bar
+    g.drawRectangle(brush: sf.PdfSolidBrush(sf.PdfColor(234, 67, 53)), bounds: const Rect.fromLTWH(20, 688, 119, 12));
+    g.drawRectangle(brush: sf.PdfSolidBrush(sf.PdfColor(251, 188, 5)), bounds: const Rect.fromLTWH(139, 688, 119, 12));
+    g.drawRectangle(brush: sf.PdfSolidBrush(sf.PdfColor(52, 168, 83)), bounds: const Rect.fromLTWH(258, 688, 119, 12));
+    g.drawRectangle(brush: sf.PdfSolidBrush(sf.PdfColor(66, 133, 244)), bounds: const Rect.fromLTWH(377, 688, 118, 12));
+
+    final bytes = await doc.save();
+    doc.dispose();
+    return _saveTemp(bytes, 'upi_pay_qr.pdf');
+  }
+
+  static Future<File> generateGoogleReviewPosterPdf({
+    required String businessName,
+    required String reviewUrl,
+    String theme = 'Indigo',
+    Uint8List? logoBytes,
+  }) async {
+    final doc = sf.PdfDocument();
+    final page = doc.pages.add();
+    final g = page.graphics;
+
+    final isBlack = theme == 'Google Black';
+    final isWhite = theme == 'Google White';
+    final themes = <String, sf.PdfColor>{
+      'Google White': sf.PdfColor(66, 133, 244),
+      'Google Black': sf.PdfColor(17, 24, 39),
+      'Indigo': sf.PdfColor(79, 70, 229),
+      'Emerald': sf.PdfColor(5, 150, 105),
+      'Royal Blue': sf.PdfColor(30, 58, 138),
+      'Crimson': sf.PdfColor(185, 28, 28),
+    };
+    final accent = themes[theme] ?? themes['Google White']!;
+    final bold = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 20, style: sf.PdfFontStyle.bold);
+    final regular = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 12);
+
+    if (isBlack) {
+      g.drawRectangle(brush: sf.PdfSolidBrush(sf.PdfColor(17, 24, 39)), bounds: const Rect.fromLTWH(20, 20, 475, 680));
+    } else {
+      g.drawRectangle(pen: sf.PdfPen(sf.PdfColor(220, 220, 220), width: 1.5), bounds: const Rect.fromLTWH(20, 20, 475, 680));
+    }
+
+    final textCol = isBlack ? sf.PdfBrushes.white : sf.PdfBrushes.black;
+    if (isBlack || isWhite) {
+      if (logoBytes != null) {
+        g.drawImage(sf.PdfBitmap(logoBytes), const Rect.fromLTWH(230, 36, 54, 54));
+      }
+      g.drawString(businessName, bold, brush: textCol, bounds: const Rect.fromLTWH(40, 100, 435, 28), format: sf.PdfStringFormat(alignment: sf.PdfTextAlignment.center));
+      g.drawString('REVIEW US ON GOOGLE', regular, brush: sf.PdfSolidBrush(sf.PdfColor(251, 188, 5)), bounds: const Rect.fromLTWH(40, 130, 435, 20), format: sf.PdfStringFormat(alignment: sf.PdfTextAlignment.center));
+    } else {
+      g.drawRectangle(brush: sf.PdfSolidBrush(accent), bounds: const Rect.fromLTWH(20, 20, 475, 95));
+      if (logoBytes != null) {
+        g.drawImage(sf.PdfBitmap(logoBytes), const Rect.fromLTWH(36, 40, 54, 54));
+      }
+      g.drawString(businessName, bold, brush: sf.PdfBrushes.white, bounds: Rect.fromLTWH(logoBytes != null ? 104 : 40, 42, 380, 28));
+      g.drawString('LOVED OUR SERVICE? RATE US ON GOOGLE!', regular,
+          brush: sf.PdfBrushes.white, bounds: Rect.fromLTWH(logoBytes != null ? 104 : 40, 74, 380, 20));
+    }
+
+    final qrPainter = QrPainter(data: reviewUrl.trim(), version: QrVersions.auto, gapless: true);
+    final qrData = await qrPainter.toImageData(320);
+    if (qrData != null) {
+      g.drawRectangle(brush: sf.PdfBrushes.white, pen: sf.PdfPen(accent, width: 2), bounds: const Rect.fromLTWH(127, 165, 260, 260));
+      g.drawImage(sf.PdfBitmap(qrData.buffer.asUint8List()), const Rect.fromLTWH(137, 175, 240, 240));
+    }
+
+    g.drawString(
+      'TAP / SCAN QR  •  5-STAR GOOGLE REVIEW',
+      sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 13, style: sf.PdfFontStyle.bold),
+      brush: textCol,
+      bounds: const Rect.fromLTWH(40, 445, 435, 30),
+      format: sf.PdfStringFormat(alignment: sf.PdfTextAlignment.center),
+    );
+
+    final btnRect = const Rect.fromLTWH(157, 490, 200, 34);
+    g.drawRectangle(brush: sf.PdfSolidBrush(sf.PdfColor(66, 133, 244)), bounds: btnRect);
+    g.drawString('Leave a Google Review', regular,
+        brush: sf.PdfBrushes.white,
+        bounds: const Rect.fromLTWH(157, 500, 200, 18),
+        format: sf.PdfStringFormat(alignment: sf.PdfTextAlignment.center));
+    page.annotations.add(sf.PdfUriAnnotation(bounds: btnRect, uri: reviewUrl.trim()));
+
+    // 4-Color Google Bottom Bar
+    g.drawRectangle(brush: sf.PdfSolidBrush(sf.PdfColor(234, 67, 53)), bounds: const Rect.fromLTWH(20, 688, 119, 12));
+    g.drawRectangle(brush: sf.PdfSolidBrush(sf.PdfColor(251, 188, 5)), bounds: const Rect.fromLTWH(139, 688, 119, 12));
+    g.drawRectangle(brush: sf.PdfSolidBrush(sf.PdfColor(52, 168, 83)), bounds: const Rect.fromLTWH(258, 688, 119, 12));
+    g.drawRectangle(brush: sf.PdfSolidBrush(sf.PdfColor(66, 133, 244)), bounds: const Rect.fromLTWH(377, 688, 118, 12));
+
+    final bytes = await doc.save();
+    doc.dispose();
+    return _saveTemp(bytes, 'google_review_qr.pdf');
+  }
+
+  static Future<File> generateBeforeAfterPdf({
+    required String companyName,
+    required String customerName,
+    required List<String> beforePaths,
+    required List<String> afterPaths,
+    String notes = '',
+  }) async {
+    final doc = sf.PdfDocument();
+    final accent = sf.PdfColor(2, 132, 199);
+    final bold = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 14, style: sf.PdfFontStyle.bold);
+    final regular = sf.PdfStandardFont(sf.PdfFontFamily.helvetica, 11);
+    final now = DateTime.now();
+    final dateStr = '${now.toIso8601String().split('T').first} ${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+
+    final count = beforePaths.length > afterPaths.length ? beforePaths.length : afterPaths.length;
+    for (int i = 0; i < count; i++) {
+      final page = doc.pages.add();
+      final g = page.graphics;
+      g.drawRectangle(brush: sf.PdfSolidBrush(accent), bounds: const Rect.fromLTWH(0, 0, 515, 65));
+      g.drawString(companyName, bold, brush: sf.PdfBrushes.white, bounds: const Rect.fromLTWH(16, 12, 480, 22));
+      g.drawString('BEFORE & AFTER WORK REPORT (${i + 1}/$count)', regular, brush: sf.PdfBrushes.white, bounds: const Rect.fromLTWH(16, 38, 350, 18));
+      g.drawString('Customer / Site: $customerName   |   Date: $dateStr', regular, bounds: const Rect.fromLTWH(0, 78, 515, 20));
+
+      if (i < beforePaths.length) {
+        g.drawRectangle(brush: sf.PdfSolidBrush(sf.PdfColor(185, 28, 28)), bounds: const Rect.fromLTWH(0, 108, 248, 24));
+        g.drawString('BEFORE', regular, brush: sf.PdfBrushes.white, bounds: const Rect.fromLTWH(0, 113, 248, 18), format: sf.PdfStringFormat(alignment: sf.PdfTextAlignment.center));
+        g.drawImage(sf.PdfBitmap(await File(beforePaths[i]).readAsBytes()), const Rect.fromLTWH(0, 136, 248, 260));
+      }
+      if (i < afterPaths.length) {
+        g.drawRectangle(brush: sf.PdfSolidBrush(sf.PdfColor(22, 163, 74)), bounds: const Rect.fromLTWH(267, 108, 248, 24));
+        g.drawString('AFTER', regular, brush: sf.PdfBrushes.white, bounds: const Rect.fromLTWH(267, 113, 248, 18), format: sf.PdfStringFormat(alignment: sf.PdfTextAlignment.center));
+        g.drawImage(sf.PdfBitmap(await File(afterPaths[i]).readAsBytes()), const Rect.fromLTWH(267, 136, 248, 260));
+      }
+      if (i == 0 && notes.trim().isNotEmpty) {
+        g.drawString('Notes: ${notes.trim()}', regular, bounds: const Rect.fromLTWH(0, 415, 515, 60));
+      }
+    }
+
+    final bytes = await doc.save();
+    doc.dispose();
+    return _saveTemp(bytes, 'before_after_report.pdf');
   }
 
   static Future<File> generateInvoice({
@@ -795,8 +1242,6 @@ class _HomeScreenState extends State<HomeScreen> {
   static const List<Widget> _pages = [
     DashboardTab(),
     PdfToolsTab(),
-    CloudAiTab(),
-    ProPlanTab(),
   ];
 
   @override
@@ -844,8 +1289,6 @@ class _HomeScreenState extends State<HomeScreen> {
           destinations: [
             NavigationDestination(icon: const Icon(Icons.dashboard_rounded), label: hi ? 'होम' : 'Home'),
             NavigationDestination(icon: const Icon(Icons.picture_as_pdf_rounded), label: hi ? 'टूल्स' : 'Tools'),
-            NavigationDestination(icon: const Icon(Icons.auto_awesome_rounded), label: 'Cloud AI'),
-            NavigationDestination(icon: const Icon(Icons.workspace_premium_rounded), label: 'Pro'),
           ],
         ),
       ),
@@ -909,6 +1352,117 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
   bool _speaking = false;
   bool _searching = false;
   final _searchCtrl = TextEditingController();
+
+  Future<void> _showMarkSheet() async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const ListTile(title: Text('Mark Document', style: TextStyle(fontWeight: FontWeight.bold))),
+            ListTile(
+              leading: const Icon(Icons.draw_rounded, color: Colors.indigo),
+              title: const Text('Add Signature'),
+              onTap: () => Navigator.pop(ctx, 'sign'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.edit_rounded, color: Colors.teal),
+              title: const Text('Add Annotation'),
+              onTap: () => Navigator.pop(ctx, 'annotate'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.branding_watermark_rounded, color: Colors.pink),
+              title: const Text('Add Watermark'),
+              onTap: () => Navigator.pop(ctx, 'watermark'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.highlight_rounded, color: Colors.amber),
+              title: const Text('Highlight Text'),
+              onTap: () => Navigator.pop(ctx, 'highlight'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (action == null || !mounted) return;
+
+    if (action == 'highlight') {
+      final ctrl = TextEditingController();
+      final query = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Highlight Text in PDF'),
+          content: TextField(controller: ctrl, decoration: const InputDecoration(labelText: 'Word or Phrase to Highlight')),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('Highlight')),
+          ],
+        ),
+      );
+      if (query != null && query.isNotEmpty) {
+        final updated = await LocalPdfService.highlightText(widget.filePath, query);
+        if (mounted) {
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(builder: (_) => PdfViewerScreen(filePath: updated.path, title: widget.title)),
+          );
+        }
+      }
+      return;
+    }
+
+    // Let user tap anywhere on the PDF to choose placement
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Tap anywhere on the PDF to place it (or wait for default).'), duration: Duration(seconds: 2)),
+    );
+
+    File? updated;
+    if (action == 'sign') {
+      final sig = await showDialog<Uint8List>(context: context, builder: (_) => const _SignaturePadDialog());
+      if (sig != null) updated = await LocalPdfService.signWithImage(widget.filePath, sig);
+    } else if (action == 'annotate') {
+      final ctrl = TextEditingController();
+      final note = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Add Annotation'),
+          content: TextField(controller: ctrl, decoration: const InputDecoration(labelText: 'Note / Comment')),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('Add')),
+          ],
+        ),
+      );
+      if (note != null && note.isNotEmpty) {
+        updated = await LocalPdfService.watermark(widget.filePath, text: note);
+      }
+    } else if (action == 'watermark') {
+      final ctrl = TextEditingController(text: 'CONFIDENTIAL');
+      final wm = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Add Watermark'),
+          content: TextField(controller: ctrl, decoration: const InputDecoration(labelText: 'Watermark Text')),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('Apply')),
+          ],
+        ),
+      );
+      if (wm != null && wm.isNotEmpty) {
+        updated = await LocalPdfService.watermark(widget.filePath, text: wm);
+      }
+    }
+
+    if (updated != null && mounted) {
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => PdfViewerScreen(filePath: updated!.path, title: widget.title)),
+      );
+    }
+  }
 
   Future<void> _toggleTts() async {
     if (_speaking) {
@@ -974,6 +1528,11 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
             IconButton(icon: const Icon(Icons.keyboard_arrow_down), onPressed: () => _textSearcher.goToNextMatch()),
           ],
           IconButton(
+            icon: const Icon(Icons.edit_note_rounded),
+            tooltip: 'Mark (Sign / Annotate / Watermark)',
+            onPressed: _showMarkSheet,
+          ),
+          IconButton(
             icon: Icon(_speaking ? Icons.stop_circle_rounded : Icons.volume_up_rounded),
             tooltip: _speaking ? 'Stop Audio' : 'Read Aloud (TTS)',
             onPressed: _toggleTts,
@@ -994,6 +1553,13 @@ class _PdfViewerScreenState extends State<PdfViewerScreen> {
         controller: _viewerController,
         params: PdfViewerParams(
           pagePaintCallbacks: [_textSearcher.pageTextMatchPaintCallback],
+          linkHandlerParams: PdfLinkHandlerParams(
+            onLinkTap: (link) async {
+              if (link.url != null) {
+                await launchUrl(link.url!, mode: LaunchMode.externalApplication);
+              }
+            },
+          ),
         ),
       ),
     );
@@ -1038,12 +1604,17 @@ class _DashboardTabState extends State<DashboardTab> {
         setState(() => _lastScannedPdf = result.pdf!.uri);
       }
     } catch (e) {
-      // Multi-page batch camera scan fallback
+      // Multi-page batch camera scan with Interactive Crop & Rotate
       final captured = <String>[];
       while (true) {
         final photo = await ImagePicker().pickImage(source: ImageSource.camera, imageQuality: 90);
         if (photo == null) break;
-        captured.add(photo.path);
+        if (!mounted) break;
+        final editedPath = await Navigator.push<String>(
+          context,
+          MaterialPageRoute(builder: (_) => ImageCropScreen(imagePath: photo.path)),
+        );
+        if (editedPath != null) captured.add(editedPath);
         if (!mounted) break;
         final more = await showDialog<bool>(
           context: context,
@@ -1172,6 +1743,24 @@ class _DashboardTabState extends State<DashboardTab> {
             _QuickActionChip(icon: Icons.menu_book_rounded, label: 'Read PDF', color: Colors.indigo, onTap: _openPdfViewer),
             const SizedBox(width: 10),
             _QuickActionChip(icon: Icons.document_scanner_rounded, label: 'CamScan', color: Colors.teal, onTap: _startScan),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            _QuickActionChip(
+              icon: Icons.request_quote_rounded,
+              label: 'Invoice',
+              color: Colors.green.shade700,
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const InvoiceGeneratorScreen())),
+            ),
+            const SizedBox(width: 10),
+            _QuickActionChip(
+              icon: Icons.storefront_rounded,
+              label: 'Catalog',
+              color: Colors.deepOrange,
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CatalogScreen())),
+            ),
           ],
         ),
         if (_recentFiles.isNotEmpty) ...[
@@ -1545,6 +2134,287 @@ class _PdfToolsTabState extends State<PdfToolsTab> {
     }
   }
 
+  Future<void> _runBeforeAfterTool() async {
+    final profile = await LocalPdfService.loadBusinessProfile();
+    if (!mounted) return;
+    final compCtrl = TextEditingController(text: profile['companyName'] ?? 'My Company');
+    final custCtrl = TextEditingController();
+    final notesCtrl = TextEditingController();
+    List<String> beforePaths = [];
+    List<String> afterPaths = [];
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Before & After Report'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: compCtrl, decoration: const InputDecoration(labelText: 'Company Name')),
+                TextField(controller: custCtrl, decoration: const InputDecoration(labelText: 'Customer / Site Name')),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final res = await FilePicker.platform.pickFiles(type: FileType.image, allowMultiple: true);
+                    final paths = res?.paths.whereType<String>().toList() ?? [];
+                    if (paths.isNotEmpty) setS(() => beforePaths = paths);
+                  },
+                  icon: const Icon(Icons.photo),
+                  label: Text(beforePaths.isEmpty ? 'Pick BEFORE Photos' : '${beforePaths.length} BEFORE Selected'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final res = await FilePicker.platform.pickFiles(type: FileType.image, allowMultiple: true);
+                    final paths = res?.paths.whereType<String>().toList() ?? [];
+                    if (paths.isNotEmpty) setS(() => afterPaths = paths);
+                  },
+                  icon: const Icon(Icons.photo_library),
+                  label: Text(afterPaths.isEmpty ? 'Pick AFTER Photos' : '${afterPaths.length} AFTER Selected'),
+                ),
+                TextField(controller: notesCtrl, decoration: const InputDecoration(labelText: 'Work Notes (Optional)')),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: (beforePaths.isNotEmpty && afterPaths.isNotEmpty) ? () => Navigator.pop(ctx, true) : null,
+              child: const Text('Generate PDF'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || beforePaths.isEmpty || afterPaths.isEmpty) return;
+    final out = await LocalPdfService.generateBeforeAfterPdf(
+      companyName: compCtrl.text.trim(),
+      customerName: custCtrl.text.trim().isEmpty ? 'Customer' : custCtrl.text.trim(),
+      beforePaths: beforePaths,
+      afterPaths: afterPaths,
+      notes: notesCtrl.text.trim(),
+    );
+    if (mounted) _showResultSheet(out, 'before_after_report.pdf');
+  }
+
+  Future<void> _runGoogleReviewTool() async {
+    final profile = await LocalPdfService.loadBusinessProfile();
+    if (!mounted) return;
+    final bizCtrl = TextEditingController(text: profile['companyName'] ?? 'My Business');
+    final urlCtrl = TextEditingController(text: 'https://g.page/r/');
+    String theme = 'GPay Classic';
+    Uint8List? logoBytes;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Google Review QR Poster'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  value: theme,
+                  decoration: const InputDecoration(labelText: 'Poster Color Theme'),
+                  items: ['GPay Classic', 'Indigo', 'Emerald', 'Royal Blue', 'Crimson', 'Dark Slate']
+                      .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                      .toList(),
+                  onChanged: (v) => setS(() => theme = v ?? 'GPay Classic'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final res = await FilePicker.platform.pickFiles(type: FileType.image);
+                    final p = res?.files.single.path;
+                    if (p != null) {
+                      final b = await File(p).readAsBytes();
+                      setS(() => logoBytes = b);
+                    }
+                  },
+                  icon: const Icon(Icons.image),
+                  label: Text(logoBytes == null ? 'Pick Brand Logo (Optional)' : 'Logo Selected'),
+                ),
+                TextField(controller: bizCtrl, decoration: const InputDecoration(labelText: 'Business Name')),
+                TextField(controller: urlCtrl, decoration: const InputDecoration(labelText: 'Google Review Link')),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, urlCtrl.text.trim().isNotEmpty),
+              child: const Text('Generate PDF'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || urlCtrl.text.trim().isEmpty) return;
+    final out = await LocalPdfService.generateGoogleReviewPosterPdf(
+      businessName: bizCtrl.text.trim(),
+      reviewUrl: urlCtrl.text.trim(),
+      theme: theme,
+      logoBytes: logoBytes,
+    );
+    if (mounted) _showResultSheet(out, 'google_review_qr.pdf');
+  }
+
+  Future<void> _runUpiPosterTool() async {
+    final profile = await LocalPdfService.loadBusinessProfile();
+    if (!mounted) return;
+    final bizCtrl = TextEditingController(text: profile['companyName'] ?? 'My Business');
+    final upiCtrl = TextEditingController();
+    final phoneCtrl = TextEditingController();
+    final amtCtrl = TextEditingController();
+    final waCtrl = TextEditingController();
+    final igCtrl = TextEditingController();
+    final fbCtrl = TextEditingController();
+    String theme = 'GPay Classic';
+    Uint8List? logoBytes;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('UPI Scan & Pay Poster'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  value: theme,
+                  decoration: const InputDecoration(labelText: 'Poster Color Theme'),
+                  items: ['GPay Classic', 'Indigo', 'Emerald', 'Royal Blue', 'Crimson', 'Dark Slate']
+                      .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                      .toList(),
+                  onChanged: (v) => setS(() => theme = v ?? 'GPay Classic'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final res = await FilePicker.platform.pickFiles(type: FileType.image);
+                    final p = res?.files.single.path;
+                    if (p != null) {
+                      final b = await File(p).readAsBytes();
+                      setS(() => logoBytes = b);
+                    }
+                  },
+                  icon: const Icon(Icons.image),
+                  label: Text(logoBytes == null ? 'Pick Brand Logo (Optional)' : 'Logo Selected'),
+                ),
+                TextField(controller: bizCtrl, decoration: const InputDecoration(labelText: 'Business Name')),
+                TextField(controller: upiCtrl, decoration: const InputDecoration(labelText: 'UPI ID', hintText: 'name@okicici')),
+                TextField(controller: amtCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Amount (Optional)')),
+                TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Phone (Optional)')),
+                TextField(controller: waCtrl, decoration: const InputDecoration(labelText: 'WhatsApp Link (Optional)')),
+                TextField(controller: igCtrl, decoration: const InputDecoration(labelText: 'Instagram Link (Optional)')),
+                TextField(controller: fbCtrl, decoration: const InputDecoration(labelText: 'Facebook Link (Optional)')),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, upiCtrl.text.trim().isNotEmpty),
+              child: const Text('Generate PDF'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || upiCtrl.text.trim().isEmpty) return;
+    final out = await LocalPdfService.generateUpiPosterPdf(
+      businessName: bizCtrl.text.trim(),
+      upiId: upiCtrl.text.trim(),
+      phone: phoneCtrl.text.trim(),
+      amount: amtCtrl.text.trim(),
+      theme: theme,
+      whatsappUrl: waCtrl.text.trim(),
+      instagramUrl: igCtrl.text.trim(),
+      facebookUrl: fbCtrl.text.trim(),
+      logoBytes: logoBytes,
+    );
+    if (mounted) _showResultSheet(out, 'upi_pay_qr.pdf');
+  }
+
+  Future<void> _runBusinessCardTool() async {
+    final profile = await LocalPdfService.loadBusinessProfile();
+    if (!mounted) return;
+    final nameCtrl = TextEditingController();
+    final bizCtrl = TextEditingController(text: profile['companyName'] ?? 'My Business');
+    final phoneCtrl = TextEditingController();
+    final emailCtrl = TextEditingController();
+    final webCtrl = TextEditingController(text: 'https://wa.me/91');
+    String selectedTheme = 'Dark Slate';
+    String selectedQrType = 'WhatsApp';
+    Uint8List? logoBytes;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Digital Business Card'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final res = await FilePicker.platform.pickFiles(type: FileType.image);
+                    final p = res?.files.single.path;
+                    if (p != null) {
+                      final b = await File(p).readAsBytes();
+                      setS(() => logoBytes = b);
+                    }
+                  },
+                  icon: const Icon(Icons.image),
+                  label: Text(logoBytes == null ? 'Pick Logo (Optional)' : 'Logo Selected'),
+                ),
+                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Your Name')),
+                TextField(controller: bizCtrl, decoration: const InputDecoration(labelText: 'Business Name')),
+                TextField(controller: phoneCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Phone')),
+                TextField(controller: emailCtrl, keyboardType: TextInputType.emailAddress, decoration: const InputDecoration(labelText: 'Email')),
+                DropdownButtonFormField<String>(
+                  value: selectedTheme,
+                  decoration: const InputDecoration(labelText: 'Card Color Theme'),
+                  items: ['Dark Slate', 'Royal Blue', 'Emerald', 'Burgundy', 'Classic White']
+                      .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                      .toList(),
+                  onChanged: (v) => setS(() => selectedTheme = v ?? 'Dark Slate'),
+                ),
+                DropdownButtonFormField<String>(
+                  value: selectedQrType,
+                  decoration: const InputDecoration(labelText: 'QR Code For'),
+                  items: ['WhatsApp', 'Website', 'Phone', 'UPI Payment']
+                      .map((q) => DropdownMenuItem(value: q, child: Text(q)))
+                      .toList(),
+                  onChanged: (v) => setS(() => selectedQrType = v ?? 'WhatsApp'),
+                ),
+                TextField(controller: webCtrl, decoration: InputDecoration(labelText: '$selectedQrType Link / Value')),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Generate Card')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    final out = await LocalPdfService.generateBusinessCardPdf(
+      name: nameCtrl.text.trim().isEmpty ? 'Your Name' : nameCtrl.text.trim(),
+      businessName: bizCtrl.text.trim(),
+      phone: phoneCtrl.text.trim(),
+      email: emailCtrl.text.trim(),
+      websiteOrWhatsapp: webCtrl.text.trim(),
+      theme: selectedTheme,
+      qrType: selectedQrType,
+      logoBytes: logoBytes,
+    );
+    if (mounted) _showResultSheet(out, 'business_card.pdf');
+  }
+
   Future<void> _runChecklistTool() async {
     final profile = await LocalPdfService.loadBusinessProfile();
     if (!mounted) return;
@@ -1604,11 +2474,15 @@ class _PdfToolsTabState extends State<PdfToolsTab> {
                 const SizedBox(height: 8),
                 ...steps.asMap().entries.map((e) => Row(
                       children: [
-                        Checkbox(
-                          value: e.value.$2,
-                          onChanged: (v) => setS(() => steps[e.key] = (e.value.$1, v ?? false)),
-                        ),
                         Expanded(child: Text(e.value.$1)),
+                        ActionChip(
+                          label: Text(
+                            e.value.$2 ? 'DONE' : 'PENDING',
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white),
+                          ),
+                          backgroundColor: e.value.$2 ? Colors.green : Colors.orange,
+                          onPressed: () => setS(() => steps[e.key] = (e.value.$1, !e.value.$2)),
+                        ),
                         IconButton(
                           icon: const Icon(Icons.delete_outline, size: 20),
                           onPressed: () => setS(() => steps.removeAt(e.key)),
@@ -1844,7 +2718,7 @@ class _PdfToolsTabState extends State<PdfToolsTab> {
   Widget build(BuildContext context) {
     final sections = [
       (
-        'Organize (Offline)',
+        'Organize PDFs',
         [
           ('View / Read', Icons.menu_book_rounded, Colors.indigo, _openPdfViewer),
           ('Merge PDFs', Icons.merge_type_rounded, Colors.orange, () => _runLocalTool(action: LocalPdfService.merge, outputName: 'merged.pdf', allowMultiple: true)),
@@ -1856,7 +2730,7 @@ class _PdfToolsTabState extends State<PdfToolsTab> {
         ],
       ),
       (
-        'Edit & Optimize (Offline)',
+        'Edit & Security',
         [
           ('Compress', Icons.compress_rounded, Colors.green, _runCompressPresetTool),
           ('Rotate 90°', Icons.rotate_right_rounded, Colors.teal, () => _runLocalTool(action: (p) => LocalPdfService.rotate90(p.first), outputName: 'rotated.pdf')),
@@ -1869,25 +2743,22 @@ class _PdfToolsTabState extends State<PdfToolsTab> {
         ],
       ),
       (
-        'Smart Tools (Offline)',
+        'Business & Smart Tools',
         [
           ('OCR Scan', Icons.document_scanner_outlined, Colors.indigo, _runOcrTool),
           ('QR / Barcode', Icons.qr_code_scanner_rounded, Colors.black87, _runQrScanTool),
           ('Service Checklist', Icons.fact_check_rounded, Colors.lightBlue, _runChecklistTool),
+          ('Business Card', Icons.contact_mail_rounded, Colors.deepPurple, _runBusinessCardTool),
+          ('PDF Catalog', Icons.storefront_rounded, Colors.deepOrange, () {
+            Navigator.push(context, MaterialPageRoute(builder: (_) => const CatalogScreen()));
+          }),
+          ('GPay / UPI QR', Icons.qr_code_2_rounded, Colors.green.shade700, _runUpiPosterTool),
+          ('Google Review', Icons.star_rate_rounded, Colors.amber.shade700, _runGoogleReviewTool),
+          ('Before & After', Icons.compare_arrows_rounded, Colors.cyan.shade700, _runBeforeAfterTool),
           ('Invoice Maker', Icons.request_quote_rounded, Colors.green.shade800, () {
             Navigator.push(context, MaterialPageRoute(builder: (_) => const InvoiceGeneratorScreen()));
           }),
-          ('Compare PDFs', Icons.compare_rounded, Colors.deepPurple, _runCompareTool),
           ('Receipt Scan', Icons.receipt_long_rounded, Colors.teal, _runReceiptTool),
-        ],
-      ),
-      (
-        'Convert (Cloud)',
-        [
-          ('PDF to Word', Icons.description_rounded, Colors.blue.shade700, () => _runTool(endpoint: 'to-word', outputName: 'converted.docx')),
-          ('PDF to JPGs', Icons.image_rounded, Colors.deepOrange, () => _runTool(endpoint: 'to-images', outputName: 'pdf_images.zip')),
-          ('Long Picture', Icons.view_day_rounded, Colors.indigoAccent, () => _runTool(endpoint: 'to-long-image', outputName: 'long_picture.jpg')),
-          ('PDF to Text', Icons.text_snippet_rounded, Colors.cyan, () => _runTool(endpoint: 'to-text', outputName: 'extracted.txt')),
         ],
       ),
     ];
@@ -1909,10 +2780,10 @@ class _PdfToolsTabState extends State<PdfToolsTab> {
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
                   gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 2,
-                    crossAxisSpacing: 12,
-                    mainAxisSpacing: 12,
-                    childAspectRatio: 1.45,
+                    crossAxisCount: 3,
+                    crossAxisSpacing: 10,
+                    mainAxisSpacing: 10,
+                    childAspectRatio: 1.0,
                   ),
                   itemCount: tools.length,
                   itemBuilder: (context, i) {
@@ -1931,11 +2802,17 @@ class _PdfToolsTabState extends State<PdfToolsTab> {
                           children: [
                             CircleAvatar(
                               backgroundColor: color.withOpacity(0.12),
-                              radius: 22,
-                              child: Icon(icon, size: 24, color: color),
+                              radius: 20,
+                              child: Icon(icon, size: 22, color: color),
                             ),
-                            const SizedBox(height: 8),
-                            Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+                            const SizedBox(height: 6),
+                            Text(
+                              label,
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                            ),
                           ],
                         ),
                       ),
@@ -1952,6 +2829,111 @@ class _PdfToolsTabState extends State<PdfToolsTab> {
             child: const Center(child: CircularProgressIndicator()),
           ),
       ],
+    );
+  }
+}
+
+class ImageCropScreen extends StatefulWidget {
+  final String imagePath;
+  const ImageCropScreen({super.key, required this.imagePath});
+
+  @override
+  State<ImageCropScreen> createState() => _ImageCropScreenState();
+}
+
+class _ImageCropScreenState extends State<ImageCropScreen> {
+  final GlobalKey _repaintKey = GlobalKey();
+  final TransformationController _transformCtrl = TransformationController();
+  int _quarterTurns = 0;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _transformCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveAndNext() async {
+    setState(() => _saving = true);
+    try {
+      final boundary = _repaintKey.currentContext?.findRenderObject() as RenderRepaintBoundary?;
+      if (boundary == null) {
+        if (mounted) Navigator.pop(context, widget.imagePath);
+        return;
+      }
+      final image = await boundary.toImage(pixelRatio: 2.0);
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+      final dir = await getTemporaryDirectory();
+      final out = File('${dir.path}/cropped_${DateTime.now().millisecondsSinceEpoch}.png');
+      await out.writeAsBytes(byteData!.buffer.asUint8List(), flush: true);
+      if (mounted) Navigator.pop(context, out.path);
+    } catch (_) {
+      if (mounted) Navigator.pop(context, widget.imagePath);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: const Text('Crop & Rotate'),
+      ),
+      body: Center(
+        child: RepaintBoundary(
+          key: _repaintKey,
+          child: InteractiveViewer(
+            transformationController: _transformCtrl,
+            minScale: 0.8,
+            maxScale: 4.0,
+            child: RotatedBox(
+              quarterTurns: _quarterTurns,
+              child: Image.file(File(widget.imagePath), fit: BoxFit.contain),
+            ),
+          ),
+        ),
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Container(
+          color: const Color(0xFF111827),
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: [
+              TextButton.icon(
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.arrow_back, color: Colors.white),
+                label: const Text('Back', style: TextStyle(color: Colors.white)),
+              ),
+              TextButton.icon(
+                onPressed: () => setState(() => _quarterTurns = (_quarterTurns - 1) % 4),
+                icon: const Icon(Icons.rotate_left, color: Colors.white),
+                label: const Text('Left', style: TextStyle(color: Colors.white)),
+              ),
+              TextButton.icon(
+                onPressed: () => setState(() => _quarterTurns = (_quarterTurns + 1) % 4),
+                icon: const Icon(Icons.rotate_right, color: Colors.white),
+                label: const Text('Right', style: TextStyle(color: Colors.white)),
+              ),
+              TextButton.icon(
+                onPressed: () => setState(() {
+                  _quarterTurns = 0;
+                  _transformCtrl.value = Matrix4.identity();
+                }),
+                icon: const Icon(Icons.fit_screen, color: Colors.white),
+                label: const Text('All', style: TextStyle(color: Colors.white)),
+              ),
+              FilledButton.icon(
+                onPressed: _saving ? null : _saveAndNext,
+                icon: const Icon(Icons.arrow_forward),
+                label: const Text('Next'),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -2002,6 +2984,17 @@ class _SignaturePadDialogState extends State<_SignaturePadDialog> {
         ),
       ),
       actions: [
+        TextButton(
+          onPressed: () async {
+            final res = await FilePicker.platform.pickFiles(type: FileType.image);
+            final path = res?.files.single.path;
+            if (path != null && context.mounted) {
+              final bytes = await File(path).readAsBytes();
+              if (context.mounted) Navigator.pop(context, bytes);
+            }
+          },
+          child: const Text('Import'),
+        ),
         TextButton(onPressed: () => setState(_points.clear), child: const Text('Clear')),
         TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
         FilledButton(
@@ -2416,6 +3409,222 @@ class _InvoiceGeneratorScreenState extends State<InvoiceGeneratorScreen> {
                         const PopupMenuItem(value: 'duplicate', child: Text('Duplicate')),
                         PopupMenuItem(value: 'csv', child: Text('Share Excel / CSV')),
                         PopupMenuItem(value: 'delete', child: Text('Delete')),
+                      ],
+                    ),
+                  ),
+                )),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class CatalogScreen extends StatefulWidget {
+  const CatalogScreen({super.key});
+
+  @override
+  State<CatalogScreen> createState() => _CatalogScreenState();
+}
+
+class _CatalogScreenState extends State<CatalogScreen> {
+  final _bizCtrl = TextEditingController(text: 'My Store');
+  final _waCtrl = TextEditingController(text: '91');
+  final _igCtrl = TextEditingController();
+  final _fbCtrl = TextEditingController();
+  final _addrCtrl = TextEditingController();
+  final _mapCtrl = TextEditingController();
+  String? _editingId;
+  String _selectedTheme = 'Indigo';
+  Uint8List? _logoBytes;
+  List<Map<String, dynamic>> _products = [];
+  List<Map<String, dynamic>> _drafts = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDrafts();
+  }
+
+  Future<void> _loadDrafts() async {
+    final list = await LocalPdfService.loadCatalogs();
+    if (mounted) setState(() => _drafts = list);
+  }
+
+  Future<void> _addProductDialog() async {
+    final nameCtrl = TextEditingController();
+    final priceCtrl = TextEditingController();
+    final descCtrl = TextEditingController();
+    String? imgPath;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Add Product'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final res = await FilePicker.platform.pickFiles(type: FileType.image);
+                    final p = res?.files.single.path;
+                    if (p != null) setS(() => imgPath = p);
+                  },
+                  icon: const Icon(Icons.image),
+                  label: Text(imgPath == null ? 'Pick Product Photo' : 'Photo Selected'),
+                ),
+                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Product Name')),
+                TextField(controller: priceCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Price (INR)')),
+                TextField(controller: descCtrl, decoration: const InputDecoration(labelText: 'Short Description')),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Add')),
+          ],
+        ),
+      ),
+    );
+    if (ok == true && nameCtrl.text.trim().isNotEmpty) {
+      setState(() {
+        _products.add({
+          'name': nameCtrl.text.trim(),
+          'price': priceCtrl.text.trim().isEmpty ? '0' : priceCtrl.text.trim(),
+          'desc': descCtrl.text.trim(),
+          'imagePath': imgPath ?? '',
+        });
+      });
+    }
+  }
+
+  Future<void> _saveDraft({bool generate = false}) async {
+    final data = <String, dynamic>{
+      'id': _editingId ?? DateTime.now().millisecondsSinceEpoch.toString(),
+      'businessName': _bizCtrl.text.trim(),
+      'wa': _waCtrl.text.trim(),
+      'ig': _igCtrl.text.trim(),
+      'fb': _fbCtrl.text.trim(),
+      'products': List<Map<String, dynamic>>.from(_products),
+    };
+    final list = await LocalPdfService.loadCatalogs();
+    final idx = list.indexWhere((e) => e['id'] == data['id']);
+    if (idx >= 0) {
+      list[idx] = data;
+    } else {
+      list.insert(0, data);
+    }
+    await LocalPdfService.saveCatalogs(list);
+    await _loadDrafts();
+
+    if (!generate) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Catalog draft saved!')));
+      return;
+    }
+    final pdf = await LocalPdfService.generateCatalogPdf(
+      businessName: _bizCtrl.text.trim(),
+      whatsappNumber: _waCtrl.text.trim(),
+      instagramUrl: _igCtrl.text.trim(),
+      facebookUrl: _fbCtrl.text.trim(),
+      address: _addrCtrl.text.trim(),
+      mapUrl: _mapCtrl.text.trim(),
+      products: _products,
+      theme: _selectedTheme,
+      logoBytes: _logoBytes,
+    );
+    if (!mounted) return;
+    Navigator.push(context, MaterialPageRoute(builder: (_) => PdfViewerScreen(filePath: pdf.path, title: 'catalog.pdf')));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Digital PDF Catalog'),
+        actions: [
+          IconButton(icon: const Icon(Icons.save_outlined), tooltip: 'Save Draft', onPressed: () => _saveDraft(generate: false)),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          DropdownButtonFormField<String>(
+            value: _selectedTheme,
+            decoration: const InputDecoration(labelText: 'Catalog Color Theme'),
+            items: ['Indigo', 'Emerald', 'Crimson', 'Royal Blue', 'Dark Slate']
+                .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                .toList(),
+            onChanged: (v) => setState(() => _selectedTheme = v ?? 'Indigo'),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: () async {
+              final res = await FilePicker.platform.pickFiles(type: FileType.image);
+              final p = res?.files.single.path;
+              if (p != null) {
+                final b = await File(p).readAsBytes();
+                if (mounted) setState(() => _logoBytes = b);
+              }
+            },
+            icon: const Icon(Icons.image),
+            label: Text(_logoBytes == null ? 'Pick Brand Logo (Optional)' : 'Brand Logo Selected'),
+          ),
+          TextField(controller: _bizCtrl, decoration: const InputDecoration(labelText: 'Business / Store Name')),
+          TextField(controller: _waCtrl, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'WhatsApp Number (with 91)')),
+          TextField(controller: _igCtrl, decoration: const InputDecoration(labelText: 'Instagram Link (Optional)')),
+          TextField(controller: _fbCtrl, decoration: const InputDecoration(labelText: 'Facebook Link (Optional)')),
+          TextField(controller: _addrCtrl, decoration: const InputDecoration(labelText: 'Store Address (Optional)')),
+          TextField(controller: _mapCtrl, decoration: const InputDecoration(labelText: 'Google Maps Link (Optional)')),
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('Products (${_products.length})', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              TextButton.icon(onPressed: _addProductDialog, icon: const Icon(Icons.add), label: const Text('Add Product')),
+            ],
+          ),
+          ..._products.asMap().entries.map((e) => ListTile(
+                title: Text(e.value['name'].toString()),
+                subtitle: Text('INR ${e.value['price']}'),
+                trailing: IconButton(icon: const Icon(Icons.delete_outline), onPressed: () => setState(() => _products.removeAt(e.key))),
+              )),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: _products.isEmpty ? null : () => _saveDraft(generate: true),
+            icon: const Icon(Icons.picture_as_pdf),
+            label: const Text('Save & Generate Catalog PDF'),
+          ),
+          if (_drafts.isNotEmpty) ...[
+            const SizedBox(height: 24),
+            const Text('Saved Catalog Drafts', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+            ..._drafts.map((d) => Card(
+                  child: ListTile(
+                    title: Text(d['businessName'] ?? 'Catalog'),
+                    subtitle: Text('${(d['products'] as List).length} product(s)'),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.edit),
+                          onPressed: () => setState(() {
+                            _editingId = d['id'];
+                            _bizCtrl.text = d['businessName'] ?? '';
+                            _waCtrl.text = d['wa'] ?? '';
+                            _igCtrl.text = d['ig'] ?? '';
+                            _fbCtrl.text = d['fb'] ?? '';
+                            _products = List<Map<String, dynamic>>.from(d['products'] ?? []);
+                          }),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline),
+                          onPressed: () async {
+                            final list = await LocalPdfService.loadCatalogs();
+                            list.removeWhere((e) => e['id'] == d['id']);
+                            await LocalPdfService.saveCatalogs(list);
+                            await _loadDrafts();
+                          },
+                        ),
                       ],
                     ),
                   ),

@@ -12,15 +12,7 @@ void main() {
     await tester.tap(find.text('Tools'));
     await tester.pumpAndSettle();
     expect(find.text('View / Read'), findsOneWidget);
-    expect(find.text('Organize (Offline)'), findsOneWidget);
-
-    await tester.tap(find.text('Cloud AI'));
-    await tester.pumpAndSettle();
-    expect(find.text('Cloud AI & OCR'), findsOneWidget);
-
-    await tester.tap(find.text('Pro'));
-    await tester.pumpAndSettle();
-    expect(find.text('Pro SaaS Plan'), findsOneWidget);
+    expect(find.text('Organize PDFs'), findsOneWidget);
   });
 
   testWidgets('Server URL dialog opens cleanly', (WidgetTester tester) async {
